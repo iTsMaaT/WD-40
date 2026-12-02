@@ -1,4 +1,5 @@
 import { Events } from "discord.js";
+import { sendToChannel } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: Events.GuildMemberAdd,
@@ -9,9 +10,9 @@ export default {
      * @param {object} logger The application logger.
      * @param {import("discord.js").GuildMember} member The member who joined.
      */
-    execute(client, logger, member) {
+    async execute(client, logger, member) {
         logger.info(`${member.user.tag} (${member.id}) joined \`${member.guild.name}\``);
         if (!process.env.MEMBERS_UPDATE_ID) return;
-        client.channels.cache.get(process.env.MEMBERS_UPDATE_ID).send(`${member.user.tag} (<@${member.id}>) joined \`${member.guild.name}\``);
+        await sendToChannel(client, process.env.MEMBERS_UPDATE_ID, `${member.user.tag} (<@${member.id}>) joined \`${member.guild.name}\``);
     },
 };

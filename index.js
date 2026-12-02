@@ -1,89 +1,19 @@
+// Shard manager entry point: spawns one bot.js process per shard and supervises them.
+//
 // Import order matters: env must load before anything reads process.env,
 // and the console override must be installed before the rest logs anything.
 import "#utils/setup/env.js";
 import "#utils/setup/console.js";
 import logger from "#utils/log.js";
+// Instantiating the database manager here runs the migrations once, before any shard starts
+import DB from "#utils/db/databaseManager.js";
 
-import { Collection } from "discord.js";
-import { CronJob } from "cron";
-import fs from "fs/promises";
 import path from "path";
-import { pathToFileURL } from "url";
-import { getPermissionArrayNames } from "#functions/discordFunctions.js";
-import config from "#utils/config/configUtils.js";
-import { client } from "#utils/client.js";
-import { registerExtractors, initPlayer, reload } from "#root/utils/helpers/player/registerExtractors.js";
+import { ShardingManager } from "discord.js";
+import loadFiles from "#utils/helpers/loadFiles.js";
+import { IPC } from "#utils/sharding/shardUtils.js";
 
-const player = await initPlayer(client);
-await registerExtractors(player);
-
-console.log(`Daily reregistering ${config.get("discordPlayer")?.dailyReregister ? "enabled" : "disabled"}`);
-new CronJob(config.get("cronJobs").dailyReregister, async () => {
-    if (config.get("discordPlayer")?.dailyReregister) await reload(player);
-}, null, true, config.get("timeZone"));
-
-global.wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Add array.equals()
-Array.prototype.equals = function(otherArray) {
-    return this.length === otherArray.length && this.every((value, index) => value === otherArray[index]);
-};
-
-// Add array.shuffle()
-Array.prototype.shuffle = function() {
-    for (let i = this.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [this[i], this[j]] = [this[j], this[i]];
-    }
-    return this;
-};
-
-console.log("Variables loaded");
-
-// Collections creation
-client.commands = new Collection();
-client.slashcommands = new Collection();
-client.contextcommands = new Collection();
-client.consoleCommands = new Collection();
-client.TextCooldowns = new Map();
-client.SlashCooldowns = new Map();
-const permissionBitFields = [];
-
-/**
- * Asynchronously load JavaScript files from a folder (recursive)
- *
- * @param {string} folder The folder to load files from
- * @param {Function} callback The callback function (can be async)
- *
- * @returns {Promise<void>}
- */
-async function loadFiles(folder, callback) {
-    const commandFiles = await fs.readdir(folder);
-
-    while (commandFiles.length > 0) {
-        const file = commandFiles.shift();
-        const fullPath = path.join(folder, file);
-        const absolutePath = path.resolve(fullPath);
-
-        const stat = await fs.lstat(absolutePath);
-        if (stat.isDirectory()) {
-            const newFiles = await fs.readdir(absolutePath);
-            newFiles.forEach(f => commandFiles.push(path.join(file, f)));
-        } else if (file.endsWith(".js")) {
-            try {
-                const loaded = (await import(pathToFileURL(absolutePath).href)).default;
-                if (!loaded) throw new Error("Module has no default export");
-                loaded.filePath = absolutePath;
-
-                if (loaded.loadFileIgnore) continue;
-                await callback(loaded, file);
-            } catch (err) {
-                console.error(`Failed to load ${absolutePath}:`, err);
-            }
-        }
-    }
-}
-
+// Validators run once here instead of once per shard
 await loadFiles("./utils/validators/", async (validator) => {
     if (!validator.execute) {
         logger.severe(`Validator [${validator.filePath}] is missing an execute function`);
@@ -99,129 +29,179 @@ await loadFiles("./utils/validators/", async (validator) => {
     }
 });
 
-// Slash command handler
-client.discoveredCommands = [];
-await loadFiles("./commands/slash/", (slashcommand, fileName) => {
-    if ("name" in slashcommand && "execute" in slashcommand && "description" in slashcommand) {
-        if (client.slashcommands.get(slashcommand.name)) throw new Error(`Slash command or alias [${slashcommand.name}] already exists`);
-        client.slashcommands.set(slashcommand.name, slashcommand);
-        client.discoveredCommands.push(slashcommand);
-    } else {
-        logger.error(`[WARNING] The (/) command ${fileName} is missing a required "name", "execute", or "type" property.`);
-    }
+const token = process.env.SERVER === "dev" && process.env.DEV_TOKEN ? process.env.DEV_TOKEN : process.env.TOKEN;
+// "auto" asks Discord for the recommended shard count
+const totalShards = process.env.TOTAL_SHARDS && process.env.TOTAL_SHARDS !== "auto" ? Number(process.env.TOTAL_SHARDS) : "auto";
+// Time a shard gets to load everything and connect before the spawn is considered failed
+const shardReadyTimeout = Number(process.env.SHARD_READY_TIMEOUT) || 180_000;
+
+const manager = new ShardingManager(path.resolve(import.meta.dirname, "bot.js"), {
+    token,
+    totalShards,
+    mode: "process",
+    respawn: true,
+    // Forward node flags (--openssl-legacy-provider, ...) to the shard processes
+    execArgv: process.execArgv,
 });
 
-// Text command handler
-await loadFiles("./commands/text/", (command) => {
+let stopping = false;
+
+/**
+ * Answers a shard's local AI prompt. The model is loaded here, once for every shard,
+ * on the first request (node-llama-cpp is only imported then).
+ * @param {import("discord.js").Shard} shard
+ * @param {{ id: number, question: string, systemPrompt: string, history: object[], options: object }} request
+ * @returns {Promise<void>}
+ */
+async function handleAIRequest(shard, request) {
+    let reply;
     try {
-        if (command.description.length > 100) throw new Error(`Text command [${command.name}] description is too long (${command.description.length} characters, max 100)\n${command.filePath}`);
-        command.isAlias = false;
-        command.lastExecutionTime = 1000;
-        if (client.commands.get(command.name)) throw new Error(`Text command [${command.name}] already exists\n${command.filePath}`);
-        client.commands.set(command.name, command);
-        if (!command.cooldown) command.cooldown = config.get("baseCommandCooldown") || 3000;
-
-        if (command.aliases && Array.isArray(command.aliases)) {
-            command.isAlias = true;
-            command.aliases.forEach(alias => {
-                if (client.commands.get(alias)) throw new Error(`Text command alias [${alias}] already exists\n${command.filePath}`);
-                client.commands.set(alias, command);
-            });
-        }
+        const { askLocalAIHere } = await import("#utils/helpers/askLocalAI.js");
+        const response = await askLocalAIHere(request.question, request.systemPrompt, request.history, request.options);
+        reply = { type: IPC.AI_RESPONSE, id: request.id, response };
     } catch (error) {
-        logger.error(`Failed to load text command [${command.name}]: ${error.message}`);
-        process.exit(0);
+        reply = { type: IPC.AI_RESPONSE, id: request.id, error: error?.message ?? String(error) };
     }
 
-    if (command.permissions) permissionBitFields.push(...command.permissions);
-});
-
-console.logger([
-    "--------------------------------------------------",
-    "Required permissions:",
-    "--------------------------------------------------",
-    `${getPermissionArrayNames(permissionBitFields).join("\n")}`,
-    "--------------------------------------------------",
-].join("\n"));
-
-// Context menu command handler
-await loadFiles("./commands/context/", (contextcommand, fileName) => {
-    if ("name" in contextcommand && "execute" in contextcommand && "type" in contextcommand) {
-        if (client.contextcommands.get(contextcommand.name)) throw new Error(`Context command or alias [${contextcommand.name}] already exists`);
-        client.contextcommands.set(contextcommand.name, contextcommand);
-        client.discoveredCommands.push(contextcommand);
-    } else {
-        logger.error(`[WARNING] The (ctx) command ${fileName} is missing a required "name", "execute", or "type" property.`);
+    // The shard may have died (and been respawned) while the model was generating
+    try {
+        await shard.send(reply);
+    } catch {
+        logger.warning(`Couldn't send a local AI response to shard ${shard.id}`);
     }
-});
+}
 
-// Event handler
-await loadFiles("./events/client/", (event) => {
-    if (event.once) {
-        client.once(event.name, async (...args) => {
-            if (event.log) logger.event(`Event: [${event.name}] fired.`);
-            await event.execute(client, logger, ...args);
-        });
-    } else {
-        client.on(event.name, async (...args) => {
-            if (event.log) logger.event(`Event: [${event.name}] fired.`);
-            await event.execute(client, logger, ...args);
-        });
+/**
+ * Stops every shard, then the manager.
+ * @param {number} code The exit code (1 lets the process supervisor restart the bot)
+ * @param {string} reason
+ */
+function stopAll(code, reason) {
+    if (stopping) return;
+    stopping = true;
+    manager.respawn = false;
+    logger.warning(`${reason}, stopping ${manager.shards.size} shard(s)...`);
+
+    for (const shard of manager.shards.values()) {
+        try {
+            shard.kill();
+        } catch (error) {
+            logger.error(`Failed to kill shard ${shard.id}: ${error.message}`);
+        }
     }
-});
 
-await loadFiles("./events/process/", (event) => {
-    process.on(event.name, async (...args) => {
-        if (event.log) logger.event(`Event: [${event.name}] fired.`);
-        await event.execute(client, logger, ...args);
+    DB.close();
+    process.exit(code);
+}
+
+manager.on("shardCreate", (shard) => {
+    logger.info(`Launching shard ${shard.id + 1}/${manager.totalShards}...`);
+
+    shard.on("ready", () => logger.info(`Shard ${shard.id} is ready`));
+    shard.on("disconnect", () => logger.warning(`Shard ${shard.id} disconnected`));
+    shard.on("reconnecting", () => logger.warning(`Shard ${shard.id} is reconnecting`));
+    shard.on("death", (child) => {
+        if (stopping) return;
+        logger.severe(`Shard ${shard.id} died (exit code ${child.exitCode ?? "unknown"}), respawning...`);
+    });
+
+    shard.on("message", (message) => {
+        if (message?.type === IPC.RESTART) stopAll(1, `Restart requested from shard ${shard.id}`);
+        else if (message?.type === IPC.SHUTDOWN) stopAll(0, `Shutdown requested from shard ${shard.id}`);
+        else if (message?.type === IPC.AI_REQUEST) handleAIRequest(shard, message);
     });
 });
 
-await loadFiles("./events/rest/", (event) => {
-    client.rest.on(event.name, async (...args) => {
-        if (event.log) logger.event(`Event: [${event.name}] fired.`);
-        await event.execute(client, logger, ...args);
-    });
+process.on("SIGINT", () => stopAll(1, "SIGINT received"));
+process.on("SIGTERM", () => stopAll(1, "SIGTERM received"));
+process.on("uncaughtException", (error) => {
+    logger.event("Uncaught Exception (manager):");
+    logger.severe(error);
+});
+process.on("unhandledRejection", (error) => {
+    logger.event("Unhandled Promise Rejection (manager):");
+    logger.severe(error);
 });
 
-await loadFiles("./events/player/", (event) => {
-    player.on(event.name, async (...args) => {
-        if (event.log) logger.event(`Event: [${event.name}] fired.`);
-        await event.execute(client, logger, ...args);
-    });
-});
+// Console: the manager owns stdin and forwards commands to the shards
+const consoleCommandNames = new Set(["restart", "shutdown", "shards"]);
+await loadFiles("./events/console/", (event) => consoleCommandNames.add(event.name));
 
-await loadFiles("./events/playerEvents/", (event) => {
-    player.events.on(event.name, async (...args) => {
-        if (event.log) logger.event(`Event: [${event.name}] fired.`);
-        await event.execute(client, logger, ...args);
-    });
-});
+// Commands that change per-process state, so every shard must receive them
+const broadcastConsoleCommands = new Set(["logs"]);
+
+/**
+ * Prints the status of every shard.
+ * @returns {Promise<void>}
+ */
+async function printShards() {
+    let pings = [];
+    try {
+        pings = await manager.fetchClientValues("ws.ping");
+    } catch {
+        // Some shards are still spawning
+    }
+    const lines = [...manager.shards.values()].map((shard, index) =>
+        `- Shard ${shard.id}: ${shard.ready ? "ready" : "not ready"}, pid ${shard.process?.pid ?? "N/A"}, ping ${pings[index] ?? "N/A"}ms`);
+    console.logger(`Shards (${manager.shards.size}/${manager.totalShards}):\n${lines.join("\n")}`);
+}
 
 process.stdin.setEncoding("utf8");
-await loadFiles("./events/console/", (event) => {
-    if (client.consoleCommands.get(event.name)) throw new Error(`Command or alias [${event.name}] already exists`);
-    client.consoleCommands.set(event.name, event);
-});
-
 process.stdin.on("data", async (input) => {
-    const trimmedInput = input.trim();
+    let trimmedInput = input.trim();
     process.stdout.write(trimmedInput + "\n");
-    const args = trimmedInput.split(/ +/);
-    const commandName = args.shift().toLowerCase();
-    const command = client.consoleCommands.get(commandName);
-    if (!command) return;
+
+    // Optional target prefix: "@1 profile" runs on shard 1, "@all logs error" on every shard
+    let target = null;
+    const targetMatch = trimmedInput.match(/^@(\d+|all)\s+(.*)$/i);
+    if (targetMatch) {
+        target = targetMatch[1].toLowerCase();
+        trimmedInput = targetMatch[2].trim();
+    }
+
+    const commandName = trimmedInput.split(/ +/)[0].toLowerCase();
+    if (!consoleCommandNames.has(commandName)) return;
 
     process.stdout.write("\u001b[1A\u001b[2K");
     await console.logger(`
     ---------------------------
     Executing [${trimmedInput}]
-    by        [CONSOLE]
+    by        [CONSOLE]${target ? `\non        [SHARD ${target.toUpperCase()}]` : ""}
     ---------------------------`
         .replace(/^\s+/gm, ""));
 
-    await command.execute(client, logger, args);
+    if (commandName === "restart") return stopAll(1, "Restart requested from the console");
+    if (commandName === "shutdown") return stopAll(0, "Shutdown requested from the console");
+    if (commandName === "shards") return printShards();
+
+    if (broadcastConsoleCommands.has(commandName)) {
+        target = "all";
+        // The manager's own logger too
+        if (commandName === "logs") {
+            const mode = trimmedInput.split(/ +/)[1]?.toLowerCase();
+            if (["all", "error"].includes(mode)) logger.setConsoleLogMode(mode);
+        }
+    }
+
+    const shards = target === "all"
+        ? [...manager.shards.values()]
+        : [manager.shards.get(Number(target ?? 0))].filter(Boolean);
+    if (!shards.length) return logger.warning(`Shard ${target} does not exist`);
+
+    for (const shard of shards) {
+        try {
+            await shard.send({ type: IPC.CONSOLE, input: trimmedInput });
+        } catch (error) {
+            logger.error(`Failed to send console command to shard ${shard.id}: ${error.message}`);
+        }
+    }
 });
 
-// Logins with the token
-await client.login(process.env.SERVER === "dev" && process.env.DEV_TOKEN ? process.env.DEV_TOKEN : process.env.TOKEN);
+try {
+    await manager.spawn({ timeout: shardReadyTimeout });
+    logger.info(`All ${manager.totalShards} shard(s) spawned`);
+} catch (error) {
+    logger.severe("Failed to spawn shards:");
+    logger.severe(error);
+    stopAll(1, "Shard spawn failure");
+}

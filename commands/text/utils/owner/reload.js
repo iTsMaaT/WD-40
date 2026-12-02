@@ -1,4 +1,4 @@
-import config from "#utils/config/configUtils.js";
+import { syncConfig } from "#utils/sharding/shardUtils.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 
 export default {
@@ -16,7 +16,7 @@ export default {
      * @returns {Promise<void>}
      */
     async execute(logger, client, message, args, flags) {
-        config.reload();
+        await syncConfig(client, "reload");
         await message.reply({ embeds: [embedGenerator.success("Reloaded the config.")] });
     },
 };

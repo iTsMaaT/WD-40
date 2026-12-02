@@ -28,7 +28,9 @@ const neededIntents = {
  */
 const client = new Client({
     ...neededIntents,
-    shards: "auto",
+    // Under the ShardingManager, discord.js reads the shard IDs from the SHARDS env var
+    // (only when this option is left undefined). Standalone, fall back to internal sharding.
+    shards: process.env.SHARDS ? undefined : "auto",
     allowedMentions: { parse: ["users"], repliedUser: false },
 });
 

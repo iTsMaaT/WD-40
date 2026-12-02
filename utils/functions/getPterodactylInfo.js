@@ -26,6 +26,7 @@ const getPterodactylInfo = async function() {
         const [serverResponse, resourcesResponse] = await Promise.all([
             fetch(`${process.env.PTERODACTYL_URL}api/client/servers/${process.env.PTERODACTYL_SERVER_ID}`, {
                 method: "GET",
+                signal: AbortSignal.timeout(5000),
                 headers: {
                     "Accept": "application/json",
                     "Content-Type": "application/json",
@@ -34,6 +35,7 @@ const getPterodactylInfo = async function() {
             }),
             fetch(`${process.env.PTERODACTYL_URL}api/client/servers/${process.env.PTERODACTYL_SERVER_ID}/resources`, {
                 method: "GET",
+                signal: AbortSignal.timeout(5000),
                 headers: {
                     "Accept": "application/json",
                     "Content-Type": "application/json",

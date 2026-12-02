@@ -3,15 +3,15 @@ import os from "os";
 import changelogs from "#root/changelogs.json" with { type: "json" };
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 import getPterodactylInfo from "#root/utils/functions/getPterodactylInfo.js";
-import { sql } from "drizzle-orm";
+import { getExecutedCommandCount } from "#utils/helpers/executedCommandCount.js";
 import DB from "#root/utils/db/databaseManager.js";
 import GuildManager from "#guildManager";
-import { useMainPlayer } from "discord-player";
 import { toEngineerNotation } from "#functions/formattingFunctions.js";
 import Chart from "chart.js/auto";
 import { createCanvas } from "@napi-rs/canvas";
 import { AttachmentBuilder } from "discord.js";
 import config from "#utils/config/configUtils.js";
+import { broadcastEval, fetchGlobalStats, averagePing, totalShardCount } from "#utils/sharding/shardUtils.js";
 let totalUserCache = 0;
 let totalChannelCache = 0;
 const rounding = 200;
@@ -36,48 +36,49 @@ export default {
      * @returns {Promise<void>}
      */
     async execute(logger, client, message, args, flags) {
-        await message.channel.sendTyping();
         const startTime = Date.now();
-        const player = useMainPlayer();
+        message.channel.sendTyping().catch(() => null);
 
         const addedCommands = new Set();
         client.commands.each((val) => {if (!val.private && !addedCommands.has(val.name))  addedCommands.add(val.name); });
-        
-        const PteroInfo = await getPterodactylInfo();
+
+        // Everything below is independent, so it runs in parallel instead of one after the other
+        const [PteroInfo, globalStats, executedCommandCount, fetchedMessages, { results: shardTimestamps }] = await Promise.all([
+            getPterodactylInfo(),
+            fetchGlobalStats(client),
+            getExecutedCommandCount(),
+            message.channel.messages.fetch({ limit: 100 }).catch(() => new Map()),
+            // guild.joinedTimestamp is when the bot joined, no member fetch needed
+            broadcastEval(client, (c) => c.guilds.cache.map(guild => ({
+                joinedTimestamp: guild.joinedTimestamp,
+                userCount: guild.memberCount,
+                channelCount: guild.channels.cache.size,
+            }))),
+        ]);
+
         const RamUsageFormatted = `${PteroInfo?.ram.usage.clean || (toEngineerNotation(process.memoryUsage().rss) + "B rss")} / ${PteroInfo?.ram.limit.clean || (toEngineerNotation(process.memoryUsage().heapTotal) + "B heap")} (${PteroInfo?.ram.pourcentage.clean || "N/A"})`;
         const prefix = GuildManager.GetPrefix(message.guild.id);
         let lastCommandTimeSinceNow = "";
         let lastExecutedCommand = "";
         let lastCommandLink = "";
         const WDVersion = changelogs[changelogs.length - 1].version;
-        const Shards = client.options.shardCount ?? 1;
+        const Shards = totalShardCount(client);
         const nodeVersion = process.version;
         const amountTextCommands = addedCommands.size;
         const amountSlashCommands = client.slashcommands.size;
-        const totalUsers = client.guilds.cache.reduce((acc, guild) => acc + guild.memberCount, 0);
+        const totalUsers = globalStats.users;
         const userHere = message.guild.memberCount;
-        const totalGuilds = client.guilds.cache.size;
-        const totalChannels = client.channels.cache.size;
+        const totalGuilds = globalStats.guilds;
+        const totalChannels = globalStats.channels;
         const uptime = formatDuration(client.uptime);
-        const ping = client.ws.ping + "ms";
+        const ping = `${client.ws.ping}ms` + (Shards > 1 ? ` (average: ${averagePing(globalStats.pings)}ms)` : "");
         const botAge = formatDuration(Date.now() - client.user.createdAt);
-        const botJoinDate = message.guild.members.cache.get(client.user.id)?.joinedAt;
-        let totalExecutedCommands;
-        try {
-            totalExecutedCommands = (await DB.drizzle.execute(sql`SELECT COUNT(m.ID) AS count FROM Logs m WHERE m.Value LIKE "Executing [%"`))[0][0].count;
-        } catch (ex) {
-            totalExecutedCommands = "N/A (DB not connected)";
-        }
-        const VoicesPlaying = client.voice.adapters.size;
-        const playerStatitics = player.generateStatistics();
-        let totalTracks = 0;
-        let totalListeners = 0;
-        playerStatitics.queues.map((queue) => {
-            totalTracks += queue.status.playing ? queue.tracksCount + 1 : queue.tracksCount;
-            totalListeners += queue.listeners;
-        });
-        
-        const fetchedMessages = await message.channel.messages.fetch({ limit: 100 });
+        const botJoinDate = message.guild.joinedAt;
+        const totalExecutedCommands = executedCommandCount ?? (DB.dbExists() ? "N/A (still counting, try again soon)" : "N/A (DB not connected)");
+        const VoicesPlaying = globalStats.voiceConnections;
+        const totalTracks = globalStats.tracks;
+        const totalListeners = globalStats.listeners;
+
         const lastExecutedCommands = Array.from(fetchedMessages.values()).filter(msg => 
             msg.content.startsWith(prefix) && 
             msg.id !== message.id,
@@ -95,18 +96,8 @@ export default {
             lastCommandLink = `https://discord.com/channels/${lastExecutedCommand.guild.id}/${lastExecutedCommand.channel.id}/${lastExecutedCommand.id}`;
             lastCommandTimeSinceNow = formatDuration(Date.now() - lastExecutedCommand.createdTimestamp);
         }
-        
-        const timestamps = [];
-        for (const [guildId, guild] of client.guilds.cache) {
-            try {
-                const botMember = guild.members.cache.get(client.user.id) ?? await guild.members.fetch(client.user.id);
-                const userCount = guild.memberCount;
-                const channelCount = guild.channels.cache.size;
-                timestamps.push({ joinedTimestamp: botMember.joinedTimestamp, userCount, channelCount });
-            } catch (err) {
-                console.error(`Failed to fetch bot member for guild ${guild.name}:`, err);
-            }
-        }
+
+        const timestamps = shardTimestamps.flat().filter(t => t.joinedTimestamp);
         
         let attachment = null;
         if (timestamps && timestamps.length > 0) {
@@ -157,21 +148,19 @@ export default {
                     name: "Voice",
                     value: 
                     `Playing in **${VoicesPlaying} / ${totalGuilds}** VCs\n` + 
-                    `Queues: **${playerStatitics.queues.length}**\n` + 
+                    `Queues: **${globalStats.queues}**\n` + 
                     `Tracks: **${totalTracks}**\n` + 
                     `Listeners: **${totalListeners}**`,
                 },
             ],
-            image: {
-                url: "attachment://user_growth.png",
-            },
+            image: attachment ? { url: "attachment://user_growth.png" } : undefined,
             footer: {
                 text: `The bot is ${botAge} old | Created by @itsmaat`,
             },
             timestamp: new Date(),
         };
 
-        message.reply({ embeds: [embed], files: [attachment] });
+        message.reply({ embeds: [embed], files: attachment ? [attachment] : [] });
     },
 };
 

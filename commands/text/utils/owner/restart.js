@@ -1,4 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
+import { fetchGlobalStats, requestLifecycle } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: "restart",
@@ -21,6 +22,7 @@ export default {
      */
     async execute(logger, client, message, args, flags) {
         const server = process.env.SERVER;
+        const { voiceConnections } = await fetchGlobalStats(client);
 
         const YesRestart = new ButtonBuilder()
             .setCustomId("yes")
@@ -37,7 +39,7 @@ export default {
 
         const embed = {
             color: 0xffff00,
-            description: `The bot is currently playing in **${client.voice.adapters.size}** VCs, are you sure you want to restart [**${server}**]?`,
+            description: `The bot is currently playing in **${voiceConnections}** VCs, are you sure you want to restart [**${server}**]?`,
             timestamp: new Date(),
         };
 
@@ -59,7 +61,7 @@ export default {
 
                 logger.warning("Restart requested from discord");
 
-                setTimeout(() => process.exit(1), 3000);
+                setTimeout(() => requestLifecycle(client, "restart"), 3000);
             } else if (interaction.customId === "no") {
                 embed.description = "Restart cancelled";
                 embed.color = 0xffffff;

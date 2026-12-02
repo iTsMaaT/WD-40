@@ -1,12 +1,10 @@
-import { createRequire } from "module";
-const require = createRequire(import.meta.url);
 import { useQueue } from "discord-player";
 import { toggleLiveChat } from "./playerLiveChat.js";
 import { distubePluginToExtractor } from "./distubePluginToDiscordPlayerExtractor.js";
 import { AttachmentExtractor } from "@discord-player/extractor";
 import { YoutubeExtractor } from "discord-player-youtubei";
 import { DeezerExtractor } from "discord-player-deezer";
-const { SoundgasmExtractor } = require("discord-player-soundgasm");
+import { SoundgasmExtractor } from "discord-player-soundgasm";
 import { TTSExtractor } from "discord-player-tts";
 import { SoundcloudExtractor } from "discord-player-soundcloud";
 import { SpotifyExtractor } from "discord-player-spotify";

@@ -1,5 +1,6 @@
 import { extractMessageInfo } from "#functions/discordFunctions.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
+import { resolveChannel } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: "sudo",
@@ -59,14 +60,18 @@ export default {
             if (!flags["dm|d"])
                 ({ guildId: guildID, channelId: channelID, messageId: messageID } = extractMessageInfo(messageLink));
 
+            // The channel may belong to another shard's guild
+            const channel = channelID ? await resolveChannel(client, channelID) : null;
+            if (channelID && !channel) throw new Error(`Channel ${channelID} not found`);
+
             if (flags["send|s"]) {
-                await client.channels.cache.get(channelID).send(sudoMessage);
+                await channel.send(sudoMessage);
                 await message.reply({ embeds: [embedGenerator.success("Send sudo successful.")] });
                 logger.info(`Sudo -s used by ${message.author.displayName} (${message.author.id}) in <#${channelID}>, Message content : ${sudoMessage}`);
             }
         
             if (flags["reply|r"]) {
-                const toReply = await client.channels.cache.get(channelID).messages.fetch({ cache: false, message: messageID });
+                const toReply = await channel.messages.fetch({ cache: false, message: messageID });
                 await toReply.reply(sudoMessage);
                 await message.reply({ embeds: [embedGenerator.success("Reply sudo successful.")] });
                 logger.info(`Sudo -r used by ${message.author.displayName} (${message.author.id}) in <#${channelID}>, Message content : ${sudoMessage}`);
@@ -74,7 +79,7 @@ export default {
 
             if (flags["emote|e"]) {
                 const sudoMessageNoSpace = sudoMessage.replace(/\s/g, "").toUpperCase();
-                const toReply = await client.channels.cache.get(channelID).messages.fetch({ cache: false, message: messageID });
+                const toReply = await channel.messages.fetch({ cache: false, message: messageID });
                 for (let i = 0; i < sudoMessageNoSpace.length; i++) {
                     if (sudoMessageNoSpace[i] === " ") continue;
                     const letter = sudoMessageNoSpace[i];
@@ -85,7 +90,7 @@ export default {
             }
 
             if (flags["clear|c"]) {
-                const toReply = await client.channels.cache.get(channelID).messages.fetch({ cache: false, message: messageID });
+                const toReply = await channel.messages.fetch({ cache: false, message: messageID });
                 toReply.reactions.removeAll();
                 await message.reply({ embeds: [embedGenerator.success("Emote sudo successful.")] });
                 logger.info(`Sudo -c used by ${message.author.displayName} (${message.author.id}) in <#${channelID}>, Message content : ${sudoMessage}`);

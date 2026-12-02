@@ -1,11 +1,9 @@
 /* eslint-disable no-shadow */
-import { createRequire } from "module";
-const require = createRequire(import.meta.url);
 import { Player, AudioFilters, onBeforeCreateStream, onStreamExtracted, StreamType } from "discord-player";
 import { AttachmentExtractor } from "@discord-player/extractor";
 import { YoutubeExtractor } from "discord-player-youtubei";
 import { DeezerExtractor, NodeDecryptor } from "discord-player-deezer";
-const { SoundgasmExtractor } = require("discord-player-soundgasm");
+import { SoundgasmExtractor } from "discord-player-soundgasm";
 import { TTSExtractor } from "discord-player-tts";
 import { SoundcloudExtractor } from "discord-player-soundcloud";
 import { SpotifyExtractor } from "discord-player-spotify";

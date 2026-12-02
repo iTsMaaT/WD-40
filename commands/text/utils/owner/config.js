@@ -1,6 +1,7 @@
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 import { createPaginatedMessage } from "#utils/helpers/createPaginatedMessage.js";
 import config from "#utils/config/configUtils.js";
+import { syncConfig } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: "config",
@@ -114,20 +115,20 @@ export default {
                         embeds: [embedGenerator.error(`Invalid value for **${key}**: expected ${Array.isArray(current) ? "array" : typeof current}`)],
                     });
                 }
-                config.set(key, parsed);
+                await syncConfig(client, "set", key, parsed);
                 const configEmbed = createConfigEmbed("Configuration", `Set value for key: ${key}`);
                 configEmbed.fields = createFields({ [key]: parsed });
                 await message.reply({ embeds: [configEmbed] });
                 break;
             }
             case "reset": {
-                config.reset(key);
+                await syncConfig(client, "reset", key);
                 const configEmbed = createConfigEmbed("Configuration", `Reset value for key: ${key}`);
                 await message.reply({ embeds: [configEmbed] });
                 break;
             }
             case "resetall": {
-                config.resetAll();
+                await syncConfig(client, "resetAll");
                 const configEmbed = createConfigEmbed("Configuration", "Reset all configuration values");
                 await message.reply({ embeds: [configEmbed] });
                 break;
@@ -139,7 +140,8 @@ export default {
                 break;
             }
             case "delete": {
-                config.delete(key);
+                if (!config.has(key)) throw new Error(`Key "${key}" does not exist in the configuration.`);
+                await syncConfig(client, "delete", key);
                 const configEmbed = createConfigEmbed("Configuration", `Deleted key: ${key}`);
                 await message.reply({ embeds: [configEmbed] });
                 break;

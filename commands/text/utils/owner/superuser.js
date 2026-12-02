@@ -1,5 +1,6 @@
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 import config from "#utils/config/configUtils.js";
+import { syncConfig } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: "superuser",
@@ -21,7 +22,7 @@ export default {
      * @returns {Promise<void>}
      */
     async execute(logger, client, message, args, flags) {
-        config.set("defaultSuperuserState", !config.get("defaultSuperuserState"));
+        await syncConfig(client, "set", "defaultSuperuserState", !config.get("defaultSuperuserState"));
         return await message.reply({
             embeds: [
                 embedGenerator.success(`Superuser state set to ${config.get("defaultSuperuserState") ? "enabled" : "disabled"}`),

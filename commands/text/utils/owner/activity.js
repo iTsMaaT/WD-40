@@ -1,5 +1,19 @@
 import config from "#config/configUtils.js";
-import { ActivityType } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import { broadcastEval } from "#utils/sharding/shardUtils.js";
+
+/**
+ * Sets the activity on every shard.
+ * @param {import("discord.js").Client} client
+ * @param {import("discord.js").ActivityOptions} activity
+ * @returns {Promise<void>}
+ */
+const setActivityEverywhere = async (client, activity) => {
+    await broadcastEval(client, (c, a) => {
+        c.user.setActivity(a);
+        return true;
+    }, { name: activity.name, type: activity.type });
+};
 
 export default {
     name: "activity",
@@ -33,7 +47,7 @@ export default {
     async execute(logger, client, message, args, flags) {
         const activities = config.get("activities");
         if (!args[0] && !flags["preset|p"] && !flags["list|l"]) {
-            client.user.setActivity(activities[Math.floor(Math.random() * activities.length)], { type: ActivityType.Custom });
+            await setActivityEverywhere(client, activities[Math.floor(Math.random() * activities.length)]);
             return await message.reply({ content: "Activity randomised" });
         }
 
@@ -48,8 +62,10 @@ export default {
         }
 
         if (flags["preset|p"]) {
-            client.user.setActivity(activities[flags["preset|p"]], { type: ActivityType.Custom });
-            return await message.reply({ content: `Activity changed to : \`${activities[flags["preset|p"]]}\``  });
+            const activity = activities[flags["preset|p"]];
+            if (!activity) return await message.reply({ embeds: [embedGenerator.warning("Invalid activity")] });
+            await setActivityEverywhere(client, activity);
+            return await message.reply({ content: `Activity changed to : \`${activity.name}\``  });
         }
 
         await message.reply({ embeds: [embedGenerator.warning("Invalid activity")] });

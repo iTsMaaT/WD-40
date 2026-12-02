@@ -2,6 +2,7 @@ import { Events } from "discord.js";
 import GuildManager from "#guildManager";
 import { repositories } from "#utils/db/tableManager.js";
 import dbManager from "#utils/db/databaseManager.js";
+import { ownsGuild, sendToChannel } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: Events.GuildDelete,
@@ -17,8 +18,8 @@ export default {
         if (dbManager.dbExists()) {
             try {
                 const DBguildIDs = (await repositories.guildsettings.select()).map(item => item.guildId);
-                const botGuildIds = client.guilds.cache.map(gui => gui.id);
-                const notInGuildIds = DBguildIDs.filter(id => !botGuildIds.includes(id));
+                // Only guilds of this shard: the others aren't in this shard's cache
+                const notInGuildIds = DBguildIDs.filter(id => !client.guilds.cache.has(id) && ownsGuild(client, id));
                 for (const notInGuildId of notInGuildIds) 
                     await GuildManager.SetActiveOrCreate({ id: notInGuildId }, false);
             } catch (error) {
@@ -28,6 +29,6 @@ export default {
         
         if (!guild.available || !guild.name) return;
         logger.info(`The bot has been removed from \`${guild.name}\``);
-        client.channels.cache.get(process.env.GUILD_UPDATE_ID)?.send(`The bot has been removed from \`${guild.name}\``);
+        await sendToChannel(client, process.env.GUILD_UPDATE_ID, `The bot has been removed from \`${guild.name}\``);
     },
 };

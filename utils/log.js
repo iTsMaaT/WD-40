@@ -4,6 +4,7 @@ import { colorText, foregroundColor, backgroundColor, textStyle } from "./functi
 import * as Sentry from "@sentry/node";
 import databaseManager from "#root/utils/db/databaseManager.js";
 import util from "util";
+import { count as sqlCount, eq } from "drizzle-orm";
 import getExactDate from "#functions/getExactDate.js";
 
 class Logger {
@@ -203,9 +204,11 @@ class Logger {
     async getAllTimeLogCount(type) {
         try {
             if (databaseManager.dbExists()) {
-                const allTimeLogs = await repositories.logs.select();
-                if (!type) return allTimeLogs.length;
-                return allTimeLogs.filter(log => log.type == type.toUpperCase()).length;
+                // COUNT in the database instead of loading every log row into memory
+                const logs = repositories.logs.default;
+                const query = databaseManager.drizzle.select({ value: sqlCount() }).from(logs);
+                const [row] = type ? await query.where(eq(logs.type, type.toUpperCase())) : await query;
+                return Number(row.value);
             } else {
                 return this.getTotalLogCount();
             }

@@ -1,4 +1,6 @@
 import embedGenerator from "#utils/helpers/embedGenerator.js";
+import config from "#utils/config/configUtils.js";
+import { syncConfig } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: "debug",
@@ -20,7 +22,7 @@ export default {
      * @returns {Promise<void>}
      */
     async execute(logger, client, message, args, flags) {
-        config.set("defaultDebugState", !config.get("defaultDebugState"));
+        await syncConfig(client, "set", "defaultDebugState", !config.get("defaultDebugState"));
         return await message.reply({
             embeds: [
                 embedGenerator.success(`Debug state set to ${config.get("defaultDebugState") ? "enabled" : "disabled"}`),

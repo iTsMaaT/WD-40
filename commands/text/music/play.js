@@ -1,5 +1,3 @@
-import { createRequire } from "module";
-const require = createRequire(import.meta.url);
 import { PermissionsBitField } from "discord.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 import { getLoopMode } from "#root/utils/helpers/player/playerHelpers.js";
@@ -13,7 +11,7 @@ import { searchWithPriorities, getProbableBridgeSource } from "#root/utils/helpe
 import fs from "fs";
 import isURL from "#utils/functions/isURL.js";
 import { safeFetch } from "#utils/helpers/safeFetch.js";
-const { simpleFolderSearch } = require("simple-folder-search");
+import { simpleFolderSearch } from "simple-folder-search";
 
 export default {
     name: "play",

@@ -2,6 +2,7 @@ import { eq, and, inArray } from "drizzle-orm";
 import logger from "#utils/log.js";
 import config from "#utils/config/configUtils.js";
 import { repositories, schema } from "../../db/tableManager.js";
+import { ownsGuild } from "#utils/sharding/shardUtils.js";
 
 const prefixes = {};
 const responses = {};
@@ -56,9 +57,10 @@ async function init(guilds, client) {
         personality[guild.id] = settings?.personality ?? defaultPersonality;
     }
 
-    // Only touch guilds still flagged active that the bot is no longer in
+    // Only touch guilds still flagged active that the bot is no longer in.
+    // Guilds handled by other shards aren't in this shard's cache, so leave them alone.
     const toDeactivate = rows
-        .filter(row => row.active && !guilds.has(row.guildId))
+        .filter(row => row.active && !guilds.has(row.guildId) && ownsGuild(client, row.guildId))
         .map(row => row.guildId);
 
     await inChunks(toInsert, chunk => repositories.guildsettings.insert(chunk));

@@ -1,6 +1,4 @@
 /* eslint-disable no-shadow */
-import { createRequire } from "module";
-const require = createRequire(import.meta.url);
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -15,7 +13,7 @@ import { TTSExtractor } from "discord-player-tts";
 import * as discordPlayerYoutubei from "discord-player-youtubei";
 const { YoutubeExtractor, stream } = discordPlayerYoutubei;
 import { DeezerExtractor, NodeDecryptor, JSDecryptor } from "discord-player-deezer";
-const { SoundgasmExtractor } = require("discord-player-soundgasm");
+import { SoundgasmExtractor } from "discord-player-soundgasm";
 import { SoundcloudExtractor } from "discord-player-soundcloud";
 import { SpotifyExtractor } from "discord-player-spotify";
 import { AppleMusicExtractor } from "discord-player-applemusic";

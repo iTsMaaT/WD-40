@@ -1,4 +1,22 @@
 import { ensureLocalAIModel } from "#utils/helpers/ensureLocalAIModel.js";
+import { IPC } from "#utils/sharding/shardUtils.js";
+
+// Under the ShardingManager, the model lives in the manager process only (loaded once, not once per shard).
+// Shards forward their prompts to it over IPC; the manager answers them with askLocalAIHere.
+const RUNS_IN_SHARD = Boolean(process.env.SHARDING_MANAGER && process.send);
+const pendingRequests = new Map();
+let nextRequestId = 0;
+
+if (RUNS_IN_SHARD) {
+    process.on("message", (message) => {
+        if (message?.type !== IPC.AI_RESPONSE) return;
+        const pending = pendingRequests.get(message.id);
+        if (!pending) return;
+        pendingRequests.delete(message.id);
+        if (message.error) pending.reject(new Error(message.error));
+        else pending.resolve(message.response);
+    });
+}
 
 const sessions = new Map();
 const sessionPromises = new Map();
@@ -94,14 +112,37 @@ async function initAI(systemPrompt = SYSTEM_PROMPT) {
 }
 
 /**
- * Ask the local AI a question.
+ * Ask the local AI a question: in this process standalone (or in the manager),
+ * through the manager when running in a shard.
+ * @param {string} question
+ * @param {string} systemPrompt
+ * @param {{role: "user"|"assistant", content: string}[]} history Previous conversation turns
+ * @param {import("node-llama-cpp").LLamaChatPromptOptions} options Overrides for the default sampling options (must be serializable in a shard)
+ * @returns {Promise<string>}
+ */
+function askLocalAI(question, systemPrompt = SYSTEM_PROMPT, history = [], options = {}) {
+    if (!RUNS_IN_SHARD) return askLocalAIHere(question, systemPrompt, history, options);
+
+    return new Promise((resolve, reject) => {
+        const id = nextRequestId++;
+        pendingRequests.set(id, { resolve, reject });
+        process.send({ type: IPC.AI_REQUEST, id, question, systemPrompt, history, options }, (error) => {
+            if (!error) return;
+            pendingRequests.delete(id);
+            reject(error);
+        });
+    });
+}
+
+/**
+ * Ask the local AI a question, loading the model in this process.
  * @param {string} question
  * @param {string} systemPrompt
  * @param {{role: "user"|"assistant", content: string}[]} history Previous conversation turns
  * @param {import("node-llama-cpp").LLamaChatPromptOptions} options Overrides for the default sampling options
  * @returns {Promise<string>}
  */
-async function askLocalAI(question, systemPrompt = SYSTEM_PROMPT, history = [], options = {}) {
+async function askLocalAIHere(question, systemPrompt = SYSTEM_PROMPT, history = [], options = {}) {
     if (typeof question !== "string" || !question.trim()) 
         throw new TypeError("Question must be a non-empty string.");
     if (typeof systemPrompt !== "string" || !systemPrompt.trim())
@@ -179,4 +220,4 @@ function fitToDiscordLimit(text, limit = DISCORD_MESSAGE_LIMIT) {
     return slice.slice(0, lastBreak > 0 ? lastBreak : limit).trim();
 }
 
-export { askLocalAI };
+export { askLocalAI, askLocalAIHere };

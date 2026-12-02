@@ -1,6 +1,7 @@
 import { Events } from "discord.js";
 import config from "#utils/config/configUtils.js";
 import GuildManager from "#guildManager";
+import { sendToChannel } from "#utils/sharding/shardUtils.js";
 
 export default {
     name: Events.GuildCreate,
@@ -16,7 +17,7 @@ export default {
         const guildblacklist = config.get("GUILD_BLACKLIST");
         await GuildManager.SetActiveOrCreate(guild);
         logger.info(`The bot has been added to \`${guild.name}\``);
-        client.channels.cache.get(process.env.GUILD_UPDATE_ID)?.send(`The bot has been added to \`${guild.name}\``);
+        await sendToChannel(client, process.env.GUILD_UPDATE_ID, `The bot has been added to \`${guild.name}\``);
         if (guildblacklist.includes(guild.id)) await guild.leave();
     },
 };

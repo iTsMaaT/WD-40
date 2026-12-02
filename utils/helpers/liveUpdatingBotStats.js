@@ -7,12 +7,13 @@ import getPterodactylInfo from "#root/utils/functions/getPterodactylInfo.js";
 import { sql, desc } from "drizzle-orm";
 import DB from "#root/utils/db/databaseManager.js";
 import GuildManager from "#guildManager";
-import { useMainPlayer } from "discord-player";
 import cron from "cron";
 import { toEngineerNotation } from "#functions/formattingFunctions.js";
 import config from "#utils/config/configUtils.js";
 const timeZone = config.get("timeZone");
 import getExactDate from "#functions/getExactDate.js";
+import { fetchGlobalStats, averagePing, totalShardCount } from "#utils/sharding/shardUtils.js";
+import { getExecutedCommandCount } from "#utils/helpers/executedCommandCount.js";
 
 /**
  * LiveUpdatingBotStats class.
@@ -51,27 +52,19 @@ class LiveUpdatingBotStats {
         const PteroInfo = await getPterodactylInfo();
         const RamUsageFormatted = `${PteroInfo?.ram.usage.clean || (toEngineerNotation(process.memoryUsage().rss) + "B rss")} / ${PteroInfo?.ram.limit.clean || (toEngineerNotation(process.memoryUsage().heapTotal) + "B heap")} (${PteroInfo?.ram.pourcentage.clean || "N/A"})`;
         const WDVersion = changelogs[changelogs.length - 1].version;
-        const totalUsers = this.client.guilds.cache.reduce((acc, guild) => acc + guild.memberCount, 0);
-        const totalGuilds = this.client.guilds.cache.size;
-        const totalChannels = this.client.channels.cache.size;
+        const globalStats = await fetchGlobalStats(this.client);
+        const shardCount = totalShardCount(this.client);
+        const totalUsers = globalStats.users;
+        const totalGuilds = globalStats.guilds;
+        const totalChannels = globalStats.channels;
         const uptime = formatDuration(this.client.uptime);
-        const ping = this.client.ws.ping + "ms";
+        const ping = averagePing(globalStats.pings) + "ms";
         const botAge = formatDuration(Date.now() - this.client.user.createdAt);
-        const VoicesPlaying = this.client.voice.adapters.size;
-        const player = useMainPlayer();
-        const playerStatitics = player.generateStatistics();
-        let totalTracks = 0;
-        let totalListeners = 0;
-        playerStatitics.queues.map((queue) => {
-            totalTracks += queue.status.playing ? queue.tracksCount + 1 : queue.tracksCount;
-            totalListeners += queue.listeners;
-        });
-        let totalExecutedCommands;
-        try {
-            totalExecutedCommands = (await DB.drizzle.execute(sql`SELECT COUNT(m.ID) AS count FROM Logs m WHERE m.Value LIKE "Executing [%"`))[0][0].count;
-        } catch (ex) {
-            totalExecutedCommands = "N/A (DB not connected)";
-        }
+        const VoicesPlaying = globalStats.voiceConnections;
+        const totalTracks = globalStats.tracks;
+        const totalListeners = globalStats.listeners;
+        const executedCommandCount = await getExecutedCommandCount();
+        const totalExecutedCommands = executedCommandCount ?? (DB.dbExists() ? "N/A (still counting)" : "N/A (DB not connected)");
 
         const severeLogCount = logger.logCounts.severe;
         const errorLogCount = logger.logCounts.error;
@@ -95,6 +88,7 @@ class LiveUpdatingBotStats {
                     name: "Connection info",
                     value: 
                     `Ping: **${ping}**\n` + 
+                    `Shards: **${shardCount}**\n` +
                     `Uptime: **${uptime}**`,
                 }, {
                     name: "Commands stats",
@@ -111,7 +105,7 @@ class LiveUpdatingBotStats {
                     name: "Voice",
                     value: 
                     `Playing in **${VoicesPlaying} / ${totalGuilds}** VCs\n` + 
-                    `Queues: **${playerStatitics.queues.length}**\n` + 
+                    `Queues: **${globalStats.queues}**\n` + 
                     `Tracks: **${totalTracks}**\n` + 
                     `Listeners: **${totalListeners}**`,
                 }, {

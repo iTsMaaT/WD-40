@@ -1,5 +1,4 @@
-import { registerExtractors, reload } from "#root/utils/helpers/player/registerExtractors.js";
-import { useMainPlayer } from "discord-player";
+import { broadcastEval } from "#utils/sharding/shardUtils.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 
 export default {
@@ -17,7 +16,11 @@ export default {
      * @returns {Promise<void>}
      */
     async execute(logger, client, message, args, flags) {
-        await reload(useMainPlayer());
+        // Each shard process has its own player
+        await broadcastEval(client, async (c) => {
+            await c.reloadPlayer();
+            return true;
+        });
         await message.reply({ embeds: [embedGenerator.success("Reloaded extractors")] });
     },
 };
