@@ -1,7 +1,7 @@
-const { ApplicationCommandType, ApplicationCommandOptionType, MessageFlags } = require("discord.js");
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import { ApplicationCommandType, ApplicationCommandOptionType, MessageFlags } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "suggestion",
     description: "Suggest ideas for the bot",
     type: ApplicationCommandType.ChatInput,
@@ -13,6 +13,13 @@ module.exports = {
             required: true,
         },
     ],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").ChatInputCommandInteraction} interaction The interaction that triggered the command
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @returns {Promise<void>}
+     */
     async execute(logger, interaction, client) {
 
         if (!process.env.SUGGESTION_CHANNEL_ID) return await interaction.reply({ embeds: [embedGenerator.error("No suggestion channel has been set by the owner.")], flags: MessageFlags.Ephemeral });

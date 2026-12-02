@@ -1,8 +1,8 @@
-const sharp = require("sharp");
-const { PermissionsBitField } = require("discord.js");
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import sharp from "sharp";
+import { PermissionsBitField } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "emote",
     description: "Makes the attachment into a server emote/sticker",
     category: "utils",
@@ -24,6 +24,15 @@ module.exports = {
     examples: ["-e sus", "greatStickerName -s", "-e -s stickerAndEmoteName"],
     permissions: [PermissionsBitField.Flags.CreateGuildExpressions],
     admin: true,
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         const emoteArg = flags["emote|e"];
         const stickerArg = flags["sticker|s"];

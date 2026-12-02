@@ -1,8 +1,8 @@
 .env
 node_modules
 package-lock.json
-tinker.js
-tinker2.js
+tinker.cjs
+tinker2.cjs
 pnpm-lock.yaml
 utils/reddit/redditConf.json
 /utils/temp
@@ -10,3 +10,11 @@ utils/reddit/redditConf.json
 /utils/helpers/youtubeCookieHandler/cookies.txt
 music
 downloads
+/utils/helpers/aiModels
+/training/
+settings.json
+
+## SQLite databases files
+*.db
+*.db-shm
+*.db-wal

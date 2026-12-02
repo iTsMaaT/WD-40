@@ -1,48 +1,61 @@
-const { Events, ActivityType } = require("discord.js");
-const config = require("@utils/config/configUtils");
-const GuildManager = require("@guildManager");
-const randomMinMax = require("@root/utils/functions/randomMinMax");
-const { initConfFile } = require("@root/utils/reddit/fetchRedditToken.js");
-const { useMainPlayer } = require("discord-player");
-const { activateRotator } = require("@utils/helpers/activityStatusRotator");
+import { Events, ActivityType, version as discordjsVersion } from "discord.js";
+import config from "#utils/config/configUtils.js";
+import GuildManager from "#guildManager";
+import randomMinMax from "#root/utils/functions/randomMinMax.js";
+import { initConfFile } from "#root/utils/reddit/fetchRedditToken.js";
+import { useMainPlayer } from "discord-player";
+import { activateRotator } from "#utils/helpers/activityStatusRotator.js";
 const player = useMainPlayer();
-const { toEngineerNotation } = require("@utils/functions/formattingFunctions");
-const { updateCommands } = require("@utils/helpers/deployCommands");
-const LiveUpdatingBotStats = require("@utils/helpers/liveUpdatingBotStats");
+import { toEngineerNotation } from "#utils/functions/formattingFunctions.js";
+import { updateCommands } from "#utils/helpers/deployCommands.js";
+import LiveUpdatingBotStats from "#utils/helpers/liveUpdatingBotStats.js";
+import { isPrimaryShard, shardLabel, totalShardCount, resolveChannel, sendToChannel } from "#utils/sharding/shardUtils.js";
 
-module.exports = {
+export default {
     name: Events.ClientReady,
     once: false,
     log: true,
+    /**
+     * Initializes bot services and commands after the Discord client becomes ready.
+     * @param {import("discord.js").Client} client The connected Discord client.
+     * @param {object} logger The application logger.
+     */
     async execute(client, logger) {
-        console.log(player.scanDeps());
-        console.log("Extractors ordered by priority:");
+        const primary = isPrimaryShard(client);
 
-        // Sort extractors by priority in descending order
-        const sortedExtractors = [...player.extractors.store.values()].sort((a, b) => b.priority - a.priority);
+        if (primary) {
+            console.log(player.scanDeps());
+            console.log("Extractors ordered by priority:");
 
-        // Calculate lengths for alignment
-        const maxNameLength = Math.max(...sortedExtractors.map(e => e.constructor.name.replace(/^_/, "").length));
-        const maxPriorityLength = Math.max(...sortedExtractors.map(e => e.priority.toString().length));
+            // Sort extractors by priority in descending order
+            const sortedExtractors = [...player.extractors.store.values()].sort((a, b) => b.priority - a.priority);
 
-        // Log the extractors with aligned formatting
-        for (const extractor of sortedExtractors) {
-            const name = extractor.constructor.name.replace(/^_/, ""); // Remove leading underscore
+            // Calculate lengths for alignment
+            const maxNameLength = Math.max(...sortedExtractors.map(e => e.constructor.name.replace(/^_/, "").length));
+            const maxPriorityLength = Math.max(...sortedExtractors.map(e => e.priority.toString().length));
 
-            console.logger(`- ${name.padEnd(maxNameLength)} (${extractor.priority.toString().padStart(maxPriorityLength)})`);
+            // Log the extractors with aligned formatting
+            for (const extractor of sortedExtractors) {
+                const name = extractor.constructor.name.replace(/^_/, ""); // Remove leading underscore
+
+                console.logger(`- ${name.padEnd(maxNameLength)} (${extractor.priority.toString().padStart(maxPriorityLength)})`);
+            }
         }
 
-        if (process.env.SERVER != "dev" && process.env.STATUS_CHANNEL_ID) client.channels.cache.get(process.env.STATUS_CHANNEL_ID).send("Bot starting!");
+        if (primary && process.env.SERVER != "dev" && process.env.STATUS_CHANNEL_ID) await sendToChannel(client, process.env.STATUS_CHANNEL_ID, "Bot starting!");
 
-        logger.info(`Bot starting on [${process.env.SERVER}]...`);
+        logger.info(`[${shardLabel(client)}] Bot starting on [${process.env.SERVER}]...`);
         
         console.log("Activating activity status rotator...");
         await activateRotator(client, process.env.SERVER);
         console.log("Activity status rotator activated.");
 
-        console.log("Initializing Reddit conf file...");
-        await initConfFile();
-        console.log("Reddit config file initialized.");
+        // Writes a shared file: only one shard should do it
+        if (primary) {
+            console.log("Initializing Reddit conf file...");
+            await initConfFile();
+            console.log("Reddit config file initialized.");
+        }
 
         console.log("Guild manager initiation...");
         const guilds = client.guilds.cache;
@@ -51,30 +64,33 @@ module.exports = {
         console.log("Guild manager initiation done.");
 
         console.log("Setting up commands...");
-        await updateCommands(client, logger);
+        // Application commands are global: deploy them once, not once per shard
+        if (primary) await updateCommands(client, logger);
         client.discoveredCommands = undefined;
         console.log(`${client.slashcommands.size} (/) commands`);
         console.log(`${client.contextcommands.size} (ctx) commands`);
         console.log(`${client.commands.size} (text) commands (including aliases)`);
         console.log("commands setup done.");
 
-        console.log("Discord.js version: " + require("discord.js").version);
-        console.log(`There is ${client.options.shardCount} shard${client.options.shardCount > 1 ? "s" : ""} spawned`);
+        console.log("Discord.js version: " + discordjsVersion);
+        const shardCount = totalShardCount(client);
+        console.log(`${shardLabel(client)} ready (${shardCount} shard${shardCount > 1 ? "s" : ""} in total)`);
         config.set("SUPERUSER_WHITELIST", [...config.get("SUPERUSER_WHITELIST"), process.env.OWNER_ID]);
         console.log(`Whitelisted users: ${config.get("SUPERUSER_WHITELIST").join(", ")}`);
         if (process.env.SERVER == "dev") config.set("defaultSuperuserState", true);
         console.log(`Debug is ${config.get("defaultDebugState") ? "en" : "dis"}abled`);
         console.log(`Superuser is ${config.get("defaultSuperuserState") ? "en" : "dis"}abled`);
 
-        if (config.get("LIVE_UPDATE_CHANNEL_ID")) {
+        if (primary && config.get("LIVE_UPDATE_CHANNEL_ID")) {
             console.log("Starting LiveUpdatingBotStats...");
-            const liveUpdatingBotStats = new LiveUpdatingBotStats(client, client.channels.cache.get(config.get("LIVE_UPDATE_CHANNEL_ID")));
+            const liveUpdatingBotStats = new LiveUpdatingBotStats(client, await resolveChannel(client, config.get("LIVE_UPDATE_CHANNEL_ID")));
             liveUpdatingBotStats.start();
             console.log("LiveUpdatingBotStats started.");
         }
 
         console.log("Waiting for websocket to report sensical ping (> -1ms)");
-        console.logger(`
+        if (primary) {
+            console.logger(`
                                                                                   
                                  ██████████████                                 
                            ██████████████████████████                           
@@ -120,13 +136,14 @@ module.exports = {
                                  ██████████████                                 
         
     `);
+        }
         client.clientInitialized = true;
         // console.warn = console.warning;
         // start confirmation
         const interval = setInterval(() => {
             if (client.ws.ping !== -1) {
-                if (process.env.SERVER != "dev" && config.get("STATUS_CHANNEL_ID")) client.channels.cache.get(config.get("STATUS_CHANNEL_ID")).send(`Bot Online!, **Ping**: \`${client.ws.ping}ms\``);
-                logger.info(`Bot started successfully with a websocket ping of ${client.ws.ping}ms`);
+                if (primary && process.env.SERVER != "dev" && config.get("STATUS_CHANNEL_ID")) sendToChannel(client, config.get("STATUS_CHANNEL_ID"), `Bot Online!, **Ping**: \`${client.ws.ping}ms\``);
+                logger.info(`[${shardLabel(client)}] Bot started successfully with a websocket ping of ${client.ws.ping}ms`);
                 clearInterval(interval);
             }
         }, 500);

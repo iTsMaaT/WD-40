@@ -1,7 +1,6 @@
-const { eq, and } = require("drizzle-orm");
-const logger = require("@utils/log");
-const { repositories } = require("../../db/tableManager.js");
-const schema = require("../../../schema/schema.js");
+import { eq, and } from "drizzle-orm";
+import logger from "#utils/log.js";
+import { repositories, schema } from "../../db/tableManager.js";
 
 /**
  * Creates and manages a blacklist for a given guild.
@@ -87,7 +86,7 @@ async function blacklistFn(guildId) {
         const key = `${type}:${name?.toLowerCase()}`;
         return bl[userId] === null || bl[userId] === undefined || !bl[userId].includes(key);
     }
-    
+
     /**
      * Retrieves the list of denied permissions for a user.
      * 
@@ -125,6 +124,4 @@ async function GetBlacklist(guildId) {
     return blacklist[guildId];
 }
 
-module.exports = {
-    GetBlacklist, 
-};
+export { GetBlacklist };

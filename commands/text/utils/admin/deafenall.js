@@ -1,7 +1,7 @@
-const { PermissionsBitField } = require("discord.js");
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import { PermissionsBitField } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "deafenall",
     description: "Deafens all user in a channel except self",
     category: "admin",
@@ -14,6 +14,15 @@ module.exports = {
     admin: true,
     permissions: [PermissionsBitField.Flags.DeafenMembers],
     aliases: ["deafa"],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         if (!message.member.voice.channel) 
             return await message.reply({ embeds: [embedGenerator.warning("You need to be in a voice channel to use this command.")] });

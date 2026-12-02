@@ -1,7 +1,7 @@
-const { ApplicationCommandType, ApplicationCommandOptionType, AttachmentBuilder } = require("discord.js");
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import { ApplicationCommandType, ApplicationCommandOptionType, AttachmentBuilder } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "mcping",
     description: "Ping a minecraft server",
     type :ApplicationCommandType.ChatInput,
@@ -19,6 +19,13 @@ module.exports = {
             required: false,
         },
     ],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").ChatInputCommandInteraction} interaction The interaction that triggered the command
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @returns {Promise<void>}
+     */
     async execute(logger, interaction, client) {
         const server_ip = interaction.options.get("ip").value;
         let server_port_string = interaction.options.get("port")?.value;

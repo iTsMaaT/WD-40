@@ -1,9 +1,9 @@
-const sharp = require("sharp");
-const { AttachmentBuilder } = require("discord.js");
-const { PermissionFlagsBits } = require("discord.js");
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import sharp from "sharp";
+import { AttachmentBuilder } from "discord.js";
+import { PermissionFlagsBits } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "imagefuck",
     description: "Transform a string into imagefuck",
     usage: {
@@ -14,6 +14,15 @@ module.exports = {
     category: "text manipulation",
     examples: ["Hello, World!"],
     permission: [PermissionFlagsBits.AttachFiles],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         if (!args[0]) return await message.reply({ embeds: [embedGenerator.warning("Please provide a string to translate")] });
 

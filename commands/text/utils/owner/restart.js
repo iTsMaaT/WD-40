@@ -1,6 +1,7 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
+import { fetchGlobalStats, requestLifecycle } from "#utils/sharding/shardUtils.js";
 
-module.exports = {
+export default {
     name: "restart",
     description: "Restart the bot from discord",
     category: "owner",
@@ -10,8 +11,18 @@ module.exports = {
         },
     },
     private: true,
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         const server = process.env.SERVER;
+        const { voiceConnections } = await fetchGlobalStats(client);
 
         const YesRestart = new ButtonBuilder()
             .setCustomId("yes")
@@ -28,7 +39,7 @@ module.exports = {
 
         const embed = {
             color: 0xffff00,
-            description: `The bot is currently playing in **${client.voice.adapters.size}** VCs, are you sure you want to restart [**${server}**]?`,
+            description: `The bot is currently playing in **${voiceConnections}** VCs, are you sure you want to restart [**${server}**]?`,
             timestamp: new Date(),
         };
 
@@ -50,7 +61,7 @@ module.exports = {
 
                 logger.warning("Restart requested from discord");
 
-                setTimeout(() => process.exit(1), 3000);
+                setTimeout(() => requestLifecycle(client, "restart"), 3000);
             } else if (interaction.customId === "no") {
                 embed.description = "Restart cancelled";
                 embed.color = 0xffffff;

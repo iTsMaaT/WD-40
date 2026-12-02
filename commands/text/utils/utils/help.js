@@ -1,9 +1,15 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags } = require("discord.js");
-const { prettyString } = require("@functions/formattingFunctions");
-const embedGenerator = require("@utils/helpers/embedGenerator");
-const GuildManager = require("@guildManager");
+import {
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    StringSelectMenuBuilder,
+    MessageFlags,
+} from "discord.js";
+import { prettyString } from "#functions/formattingFunctions.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import GuildManager from "#guildManager";
 
-module.exports = {
+export default {
     name: "help",
     description: "Lists commands",
     category: "utils",
@@ -13,6 +19,15 @@ module.exports = {
             "command name": "The name of the command to get info of (Optional)",
         },
     },
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         const prefix = GuildManager.GetPrefix(message.guild.id);
 

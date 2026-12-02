@@ -1,13 +1,22 @@
-const embedGenerator = require("@utils/helpers/embedGenerator");
-const { ChannelType, PermissionsBitField } = require("discord.js");
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import { ChannelType, PermissionsBitField } from "discord.js";
 
-module.exports = {
+export default {
     name: "invite",
     category: "utils",
     description: "Creates a invite to the rules or announcements channel",
     private: false,
     admin: true,
     permissions: [PermissionsBitField.Flags.CreateInstantInvite],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
 
         const guild = message.guild;

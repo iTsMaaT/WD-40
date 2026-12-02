@@ -1,12 +1,22 @@
-const embedGenerator = require("@utils/helpers/embedGenerator");
-const { createPaginatedMessage } = require("@utils/helpers/createPaginatedMessage");
-const config = require("@utils/config/configUtils");
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import { createPaginatedMessage } from "#utils/helpers/createPaginatedMessage.js";
+import config from "#utils/config/configUtils.js";
+import { syncConfig } from "#utils/sharding/shardUtils.js";
 
-module.exports = {
+export default {
     name: "config",
     description: "Manage the current configuration",
     category: "owner",
     private: true,
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         const subCommand = args[0];
         const key = args[1];
@@ -85,20 +95,40 @@ module.exports = {
                 break;
             }
             case "set": {
-                config.set(key, value);
+                // Match the existing value's type so arrays (whitelists/blacklists) don't become strings
+                const current = config.get(key);
+                let parsed = value;
+                if (Array.isArray(current)) {
+                    try {
+                        const json = JSON.parse(value);
+                        parsed = Array.isArray(json) ? json : null;
+                    } catch {
+                        parsed = value.split(",").map(s => s.trim()).filter(Boolean);
+                    }
+                } else if (typeof current === "boolean") {
+                    parsed = value.trim().toLowerCase() === "true" ? true : value.trim().toLowerCase() === "false" ? false : null;
+                } else if (typeof current === "number") {
+                    parsed = value.trim() !== "" && !Number.isNaN(Number(value)) ? Number(value) : null;
+                }
+                if (parsed === null) {
+                    return await message.reply({
+                        embeds: [embedGenerator.error(`Invalid value for **${key}**: expected ${Array.isArray(current) ? "array" : typeof current}`)],
+                    });
+                }
+                await syncConfig(client, "set", key, parsed);
                 const configEmbed = createConfigEmbed("Configuration", `Set value for key: ${key}`);
-                configEmbed.fields = createFields({ [key]: value });
+                configEmbed.fields = createFields({ [key]: parsed });
                 await message.reply({ embeds: [configEmbed] });
                 break;
             }
             case "reset": {
-                config.reset(key);
+                await syncConfig(client, "reset", key);
                 const configEmbed = createConfigEmbed("Configuration", `Reset value for key: ${key}`);
                 await message.reply({ embeds: [configEmbed] });
                 break;
             }
             case "resetall": {
-                config.resetAll();
+                await syncConfig(client, "resetAll");
                 const configEmbed = createConfigEmbed("Configuration", "Reset all configuration values");
                 await message.reply({ embeds: [configEmbed] });
                 break;
@@ -110,7 +140,8 @@ module.exports = {
                 break;
             }
             case "delete": {
-                config.delete(key);
+                if (!config.has(key)) throw new Error(`Key "${key}" does not exist in the configuration.`);
+                await syncConfig(client, "delete", key);
                 const configEmbed = createConfigEmbed("Configuration", `Deleted key: ${key}`);
                 await message.reply({ embeds: [configEmbed] });
                 break;

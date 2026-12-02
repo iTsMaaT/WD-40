@@ -1,11 +1,13 @@
 {
   "name": "wd40",
-  "version": "5.12.8",
+  "version": "5.13.0",
   "description": "",
   "main": "index.js",
+  "type": "module",
   "scripts": {
     "start": "node --openssl-legacy-provider --no-deprecation index.js",
     "start:dev": "node --openssl-legacy-provider --trace-deprecation --trace-warnings index.js",
+    "start:standalone": "node --openssl-legacy-provider --no-deprecation bot.js",
     "test": "echo \"Error: no test specified\" && exit 1",
     "lint": "npx eslint --no-fix .",
     "drizzle:generate": "npx drizzle-kit generate:pg --out ./utils/db/ --schema ./schema/schema.js",
@@ -39,6 +41,7 @@
     "@sentry/node": "^10.75.3",
     "@snazzah/davey": "^0.1.12",
     "axios": "^1.20.0",
+    "better-sqlite3": "^13.0.3",
     "bgutils-js": "^4.0.3",
     "chart.js": "^4.5.1",
     "chartjs-adapter-date-fns": "^3.0.0",
@@ -47,7 +50,7 @@
     "discord-player-applemusic": "^1.0.3",
     "discord-player-deezer": "^2.6.0",
     "discord-player-soundcloud": "^1.0.7",
-    "discord-player-soundgasm": "^1.1.5",
+    "discord-player-soundgasm": "^1.1.6",
     "discord-player-spotify": "^1.1.9",
     "discord-player-subsonic": "^1.0.1",
     "discord-player-tts": "^1.0.9",
@@ -60,12 +63,12 @@
     "googlevideo": "^4.1.1",
     "heapdump": "^0.3.15",
     "mediabunny": "^1.61.0",
-    "module-alias": "^2.3.4",
     "mysql2": "^3.24.4",
     "node-av": "^6.1.1",
     "node-html-parser": "^8.0.4",
+    "node-llama-cpp": "^3.22.2",
     "sharp": "^0.35.4",
-    "simple-folder-search": "^2.3.0",
+    "simple-folder-search": "^2.3.1",
     "simple-ytdl-core": "^1.1.1",
     "youtube-dl-exec": "^3.1.15",
     "youtubei.js": "^17.2.0"
@@ -76,11 +79,11 @@
     "eslint": "^10.11.0",
     "globals": "^17.12.0"
   },
-  "_moduleAliases": {
-    "@root": ".",
-    "@functions": "./utils/functions",
-    "@utils": "./utils",
-    "@config": "./utils/config",
-    "@guildManager": "./utils/guildManager/guildManager.js"
+  "imports": {
+    "#root/*": "./*",
+    "#utils/*": "./utils/*",
+    "#functions/*": "./utils/functions/*",
+    "#config/*": "./utils/config/*",
+    "#guildManager": "./utils/guildManager/guildManager.js"
   }
 }

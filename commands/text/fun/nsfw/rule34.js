@@ -1,6 +1,6 @@
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "rule34",
     description: "Fetches a post using the rule34.xxx API, and can accept tags",
     usage: {
@@ -9,6 +9,15 @@ module.exports = {
         },
     },
     category: "NSFW",
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     execute: async (logger, client, message, args, flags) => {
         if (!message.channel.nsfw) return await message.reply({ embeds: [embedGenerator.error("This command is only available in NSFW channels")] });
         try {

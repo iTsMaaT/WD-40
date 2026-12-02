@@ -1,6 +1,6 @@
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "morse",
     description: "Translates a string to morse code",
     category: "text manipulation",
@@ -10,6 +10,15 @@ module.exports = {
         },
     },
     examples: ["Hello, World!"],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         if (!args[0]) return await message.reply({ embeds: [embedGenerator.error("You need to provide a prompt.")] });
 
@@ -75,7 +84,7 @@ module.exports = {
         let morseCode = "";
 
         // for every word in the prompt
-        for (word of args) {
+        for (let word of args) {
             word = word.toLowerCase();
 
             // Itirates trough each letters of the word

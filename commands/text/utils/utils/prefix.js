@@ -1,8 +1,8 @@
-const embedGenerator = require("@utils/helpers/embedGenerator");
-const GuildManager = require("@guildManager");
-const dbManager = require("@root/utils/db/databaseManager");
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import GuildManager from "#guildManager";
+import dbManager from "#root/utils/db/databaseManager.js";
 
-module.exports = {
+export default {
     name: "prefix",
     description: "Changes the prefix used to do commands",
     dbNeeded: false,
@@ -14,6 +14,15 @@ module.exports = {
     category: "utils",
     admin: true,
     examples: ["!"],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         const newPrefix = args[0];
         if (newPrefix?.length > 3) return await message.reply({ embeds: [embedGenerator.warning("Prefix can't have more than 3 characters")] });

@@ -1,11 +1,10 @@
-require("module-alias/register");
-const { execSync } = require("child_process");
-const { fetchGeminiResponse } = require("./fetchGeminiResponse");
-const changelog = require("@root/changelogs.json");
-const config = require("@root/utils/config/configUtils");
-require("dotenv").config();
-const logger = require("@utils/log");
-const fs = require("fs");
+import "dotenv/config";
+import { execSync } from "child_process";
+import { fetchAIResponse } from "./fetchAIResponse.js";
+import changelog from "#root/changelogs.json" with { type: "json" };
+import config from "#root/utils/config/configUtils.js";
+import logger from "#utils/log.js";
+import fs from "fs";
 
 async function generateChangelogEntry() {
     const MODEL = "gemini-1.5-pro";
@@ -79,7 +78,7 @@ async function generateChangelogEntry() {
         
         `.split("\n").map(line => line.trim()).join("\n");
 
-        const response = await fetchGeminiResponse(prompt, process.env.GEMINI_API_KEY, MODEL);
+        const response = await fetchAIResponse(prompt, process.env.GEMINI_API_KEY, MODEL);
 
         const changesArray = response.split("\n")
             .filter(line => line.trim());        
@@ -104,7 +103,7 @@ async function generateChangelogEntry() {
                 - Keep the same style as the input
                 `.trimStart();
 
-            const consolidatedResponse = await fetchGeminiResponse(
+            const consolidatedResponse = await fetchAIResponse(
                 consolidationPrompt, 
                 process.env.GEMINI_API_KEY,
                 MODEL,

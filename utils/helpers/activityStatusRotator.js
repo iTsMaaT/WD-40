@@ -1,8 +1,9 @@
-const cron = require("cron");
-const randomMinMax = require("@root/utils/functions/randomMinMax");
-const config = require("@utils/config/configUtils");
-const { ActivityType } = require("discord.js");
-const logger = require("@utils/log");
+import cron from "cron";
+import randomMinMax from "#root/utils/functions/randomMinMax.js";
+import config from "#utils/config/configUtils.js";
+import { ActivityType } from "discord.js";
+import logger from "#utils/log.js";
+import { broadcastEval, isPrimaryShard } from "#utils/sharding/shardUtils.js";
 
 /**
  * Generates a random public IPv4 address.
@@ -48,15 +49,18 @@ const generateIpAddress = () => {
 /**
  * Updates the bot's activities with the configured activities.
  * @param {import("discord.js").Client} client - The Discord client.
+ * @param {boolean} [everyShard=false] - Apply the activity on every shard instead of only this one.
  */
-const updateActivities = async (client) => {
+const updateActivities = async (client, everyShard = false) => {
     const activities = config.get("activities");
     if (!activities || !Array.isArray(activities)) {
         logger.error("Activities configuration is missing or invalid.");
         throw new Error("Activities configuration is missing or invalid.");
     }
 
-    const guildCount = client.guilds.cache.size;
+    // Total across every shard (only this shard's count while the others are still spawning)
+    const { results } = await broadcastEval(client, (c) => c.guilds.cache.size);
+    const guildCount = results.reduce((acc, count) => acc + count, 0);
 
     const ipAddress = generateIpAddress();
 
@@ -69,24 +73,33 @@ const updateActivities = async (client) => {
     });
 
     const randomActivity = activities[Math.floor(Math.random() * activities.length)];
-    client.user.setActivity(randomActivity.name, { type: randomActivity.type });
+    const activity = { name: randomActivity.name, type: randomActivity.type };
+
+    if (everyShard) {
+        await broadcastEval(client, (c, a) => {
+            c.user.setActivity(a.name, { type: a.type });
+            return true;
+        }, activity);
+    } else {
+        client.user.setActivity(activity.name, { type: activity.type });
+    }
 };
 
 /**
  * Activates the activity status rotator.
+ * Every shard sets an activity on startup, then the primary shard rotates it for all of them
+ * so every user sees the same status.
  * @param {import("discord.js").Client} client - The Discord client.
  * @param {string} server - The server environment.
  */
 const activateRotator = async (client, server) => {
     if (server !== "dev") {
         await updateActivities(client);
-        new cron.CronJob(config.get("cronJobs").activityStatusRotator, async () => await updateActivities(client), null, true, config.get("timeZone"));
+        if (isPrimaryShard(client))
+            new cron.CronJob(config.get("cronJobs").activityStatusRotator, async () => await updateActivities(client, true), null, true, config.get("timeZone"));
     } else {
         client.user.setActivity("Under maintenance...", { type: ActivityType.Custom });
     }
 };
 
-module.exports = {
-    activateRotator,
-    updateActivities,
-};
+export { activateRotator, updateActivities };

@@ -1,8 +1,7 @@
 /* eslint-disable no-shadow */
-const { eq, and } = require("drizzle-orm");
-const logger = require("@utils/log");
-const { repositories } = require("../../db/tableManager.js");
-const schema = require("../../../schema/schema.js");
+import { eq, and } from "drizzle-orm";
+import logger from "#utils/log.js";
+import { repositories, schema } from "../../db/tableManager.js";
 
 /**
  * Initializes the auto response system for a guild.
@@ -149,7 +148,7 @@ async function autoResponseFn(guildId) {
                         response: Response,
                         channelString: ChannelPrompt,
                         string: String,
-                    }, 
+                    },
                     and(
                         eq(schema.responses.guildId, guildId),
                         eq(schema.responses.channelString, ChannelPrompt),
@@ -183,6 +182,4 @@ async function getAutoResponses(guildId) {
     return autoResponses[guildId];
 }
 
-module.exports = {
-    getAutoResponses,
-};
+export { getAutoResponses };

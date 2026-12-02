@@ -1,34 +1,75 @@
-const { eq, and } = require("drizzle-orm");
-const logger = require("@utils/log");
-const { repositories } = require("../../db/tableManager.js");
-const schema = require("../../../schema/schema.js");
-const config = require("@utils/config/configUtils");
+import { eq, and, inArray } from "drizzle-orm";
+import logger from "#utils/log.js";
+import config from "#utils/config/configUtils.js";
+import { repositories, schema } from "../../db/tableManager.js";
+import { ownsGuild } from "#utils/sharding/shardUtils.js";
 
 const prefixes = {};
 const responses = {};
 const personality = {};
 
+const INIT_BATCH_SIZE = 500;
+
+/**
+ * Runs a batched operation over an array in fixed-size chunks.
+ * @async
+ * @param {Array} items - The items to process.
+ * @param {Function} fn - Async function receiving each chunk.
+ */
+async function inChunks(items, fn) {
+    for (let i = 0; i < items.length; i += INIT_BATCH_SIZE)
+        await fn(items.slice(i, i + INIT_BATCH_SIZE));
+}
+
 /**
  * Initializes the settings for all guilds, adding them to the database if they do not exist.
+ * Loads the whole table in one query and applies inserts / active-flag changes in batches.
  * @async
- * @param {Array<object>} guilds - An array of guild objects to initialize.
+ * @param {import("discord.js").Collection<string, object>} guilds - The bot's guild collection.
  * @param {object} client - The Discord client instance.
  */
 async function init(guilds, client) {
+    const defaultPrefix = config.get("defaultPrefix");
+    const defaultPersonality = config.get("defaultPersonality");
+
+    const rows = await repositories.guildsettings.select();
+    const dbById = new Map(rows.map(row => [row.guildId, row]));
+
+    const toInsert = [];
+    const toReactivate = [];
+
     for (const guild of guilds.values()) {
-        const exists = await CheckIfGuildExists(guild);
-        if (!exists) await AddGuildToDatabase(guild);
-        const settings = await GetGuildSettings(guild);
-        prefixes[guild.id] = settings.prefix ?? config.get("defaultPrefix");
-        responses[guild.id] = settings.responses ?? false;
-        personality[guild.id] = settings.personality ?? config.get("defaultPersonality");
+        const settings = dbById.get(guild.id);
+        if (!settings) {
+            toInsert.push({
+                guildId: guild.id,
+                guildName: guild.name,
+                prefix: defaultPrefix,
+                responses: false,
+                personality: defaultPersonality,
+            });
+        } else if (!settings.active) {
+            toReactivate.push(guild.id);
+        }
+
+        prefixes[guild.id] = settings?.prefix ?? defaultPrefix;
+        responses[guild.id] = settings?.responses ?? false;
+        personality[guild.id] = settings?.personality ?? defaultPersonality;
     }
 
-    const DBguildIDs = (await repositories.guildsettings.select()).map(item => item.guildId);
-    const botGuildIds = guilds.map(g => g.id);
-    const notInGuildIds = DBguildIDs.filter(id => !botGuildIds.includes(id));
-    for (const notInGuildId of notInGuildIds) 
-        await SetActiveOrCreate({ id: notInGuildId }, false);
+    // Only touch guilds still flagged active that the bot is no longer in.
+    // Guilds handled by other shards aren't in this shard's cache, so leave them alone.
+    const toDeactivate = rows
+        .filter(row => row.active && !guilds.has(row.guildId) && ownsGuild(client, row.guildId))
+        .map(row => row.guildId);
+
+    await inChunks(toInsert, chunk => repositories.guildsettings.insert(chunk));
+    await inChunks(toReactivate, chunk =>
+        repositories.guildsettings.update({ active: true }).where(inArray(schema.guildsettings.guildId, chunk)));
+    await inChunks(toDeactivate, chunk =>
+        repositories.guildsettings.update({ active: false }).where(inArray(schema.guildsettings.guildId, chunk)));
+
+    console.log(`Guild settings: ${rows.length} loaded, ${toInsert.length} added, ${toReactivate.length} reactivated, ${toDeactivate.length} deactivated.`);
 }
 
 /**
@@ -43,7 +84,7 @@ async function SetActiveOrCreate(guild, status = true) {
     else
         await AddGuildToDatabase(guild);
 }
-    
+
 /**
  * Checks if a guild exists in the database.
  * @async
@@ -54,7 +95,7 @@ async function CheckIfGuildExists(guild) {
     const result = await repositories.guildsettings.select().where(eq(schema.guildsettings.guildId, guild.id));
     return result.length > 0;
 }
-    
+
 /**
  * Adds a guild to the database and initializes its default settings.
  * @async
@@ -72,7 +113,7 @@ async function AddGuildToDatabase(guild) {
     responses[guild.id] = false;
     personality[guild.id] = config.get("defaultPersonality");
 }
-    
+
 /**
  * Retrieves the settings for a given guild.
  * @async
@@ -82,7 +123,7 @@ async function AddGuildToDatabase(guild) {
 async function GetGuildSettings(guild) {
     return (await repositories.guildsettings.select().where(eq(schema.guildsettings.guildId, guild.id)).limit(1))[0] ?? {};
 }
-    
+
 /**
  * Updates the settings for a given guild in the database.
  * @async
@@ -135,15 +176,13 @@ async function SetPersonality(guild, persona) {
  * @returns {string} The prefix for the guild.
  */
 function GetPrefix(guildid) {
-    if (prefixes[guildid] === undefined) 
+    if (prefixes[guildid] === undefined) {
         logger.warning(`Prefix not found in cache for guild ${guildid}, forcing it to the base prefix`);
-
-    try {
-        TogglePrefix(guildid, config.get("defaultPrefix"));
-    } catch (error) {
-        logger.error(`Failed to set default prefix for guild ${guildid}: ${error.message}`);
-        logger.warning("forcing it in cache only");
         prefixes[guildid] = config.get("defaultPrefix");
+        TogglePrefix({ id: guildid }, prefixes[guildid]).catch((error) => {
+            logger.error(`Failed to set default prefix for guild ${guildid}: ${error.message}`);
+            logger.warning("forced it in cache only");
+        });
     }
 
     return prefixes[guildid];
@@ -167,7 +206,7 @@ function GetPersonality(guild) {
     return personality[guild.id];
 }
 
-module.exports = {
+export {
     init,
     ToggleResponses,
     TogglePrefix,

@@ -1,12 +1,11 @@
-const https = require("https");
-const dns = require("dns/promises");
-const fs = require("fs/promises");
+import { safeFetch, requestOnce, resolvePublicAddresses } from "#utils/helpers/safeFetch.js";
+import fs from "fs/promises";
 // const puppeteer = require("puppeteer");
-const { parse } = require("node-html-parser");
-const path = require("path");
-const embedGenerator = require("@utils/helpers/embedGenerator");
+import { parse } from "node-html-parser";
+import path from "path";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
 
-module.exports = {
+export default {
     name: "linkinfo",
     description: "Gives info about a link",
     usage: {
@@ -18,14 +17,24 @@ module.exports = {
     category: "info",
     private: true,
     cooldown: 10000,
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
-        const agent = new https.Agent();
         if (!args[0]) return await message.reply({ embeds: [embedGenerator.warning("Please provide a URL")] });
         const link = args[0];
         const MAX_FIELD_LENGTH = 1000;
+        const MAX_REDIRECTS = 5;
 
         try {
             if (!await validateURL(link)) return await message.reply({ embeds: [embedGenerator.error("Invalid URL")] });
+            await resolvePublicAddresses(new URL(link).hostname);
             const result = await analyzeLink(link);
             // let file;
             // if (result.screenshotPath) file = new AttachmentBuilder(result.screenshotPath, { name: "screenshot.png" });
@@ -58,6 +67,10 @@ module.exports = {
             await message.reply({ embeds: [embed]/* , files: [file]*/ });
             // if (result.screenshotPath) await fs.unlink(result.screenshotPath);
         } catch (error) {
+            if (error.code === "PRIVATE_URL") {
+                logger.warning(`Blocked private URL destination: ${link}`);
+                return await message.reply({ embeds: [embedGenerator.warning("This URL resolves to a private or non-public IP address and was not analyzed.")] });
+            }
             logger.error(error);
             const responseStatus = error.response?.status || "-";
             const statusDescription = error.response?.statusText || "Unknown Error";
@@ -121,40 +134,43 @@ module.exports = {
 
         async function validateURL(input) {
             try {
-                new URL(input);
-                return true;
+                const url = new URL(input);
+                return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
             } catch (err) {
-                return null;
+                return false;
             }
         }
 
         async function unshortenURL(url) {
             try {
-                const response = await fetch(url, { method: "HEAD", redirect: "manual", agent: agent, signal: AbortSignal.timeout(5000) });
-                if (response.headers.get("location")?.startsWith("/")) return url;
-                if (response.headers.get("location")) return response.headers.get("location");
+                const response = await safeFetch(url, { method: "HEAD" });
+                return response.url;
             } catch (error) {
-                logger.error(error);
-                return url;
+                if (error.code !== "PRIVATE_URL") logger.error(error);
+                throw error;
             }
-            return url;
         }
 
         async function getDestinationIP(url) {
             try {
                 const urlObject = new URL(url);
-                const ip = await dns.resolve4(urlObject.hostname);
-                if (ip) return ip.join(", ");
+                const addresses = await resolvePublicAddresses(urlObject.hostname);
+                const ipv4 = [...new Set(addresses.filter(({ family }) => family === 4).map(({ address }) => address))];
+                const ipv6 = [...new Set(addresses.filter(({ family }) => family === 6).map(({ address }) => address))];
+                return `IPv4: ${ipv4.join(", ") || "-"}\nIPv6: ${ipv6.join(", ") || "-"}`;
             } catch (error) {
+                if (error.code === "PRIVATE_URL") {
+                    logger.warning(`URL is private or non-public: ${url}`);
+                    return "-";
+                }
                 logger.error(error);
                 return "Error while getting the destination IP";
             }
-            return null;
         }
 
         async function getDestinationType(url) {
             try {
-                const response = await fetch(url, { method: "HEAD", agent: agent, signal: AbortSignal.timeout(5000) });
+                const response = await safeFetch(url, { method: "HEAD" });
                 const contentType = response.headers.get("content-type");
 
                 if (contentType && contentType.startsWith("text/html")) return "Website";
@@ -168,7 +184,7 @@ module.exports = {
 
         async function getResponseStatus(url) {
             try {
-                const response = await fetch(url, { method: "HEAD", agent: agent, signal: AbortSignal.timeout(5000) });
+                const response = await safeFetch(url, { method: "HEAD" });
                 const statusCode = response.status;
                 const statusDescription = response.statusText;
                 return `${statusCode} (${statusDescription})`;
@@ -179,47 +195,19 @@ module.exports = {
         }
 
         async function validateSSLCertificate(url) {
-            return new Promise((resolve) => {
-                try {
-                    const urlObject = new URL(url);
-                    const options = {
-                        hostname: urlObject.hostname,
-                        port: 443,
-                        path: "/",
-                        method: "GET",
-                        rejectUnauthorized: true,
-                    };
-        
-                    const req = https.request(options, (res) => {
-                        const certificate = res?.socket?.getPeerCertificate();
-                        if (certificate) 
-                            resolve("Valid SSL certificate");
-                        else 
-                            resolve(null);
-                        
-                    });
-        
-                    req.on("error", (error) => {
-                        console.error(error);
-                        resolve("Error validating the SSL certificate");
-                    });
-        
-                    req.end();
-                } catch (error) {
-                    console.error(error);
-                    resolve("Error validating the SSL certificate");
-                }
-            });
+            try {
+                if (new URL(url).protocol !== "https:") return "No SSL certificate";
+                await safeFetch(url, { method: "HEAD" });
+                return "Valid SSL certificate";
+            } catch (error) {
+                logger.error(error);
+                return "Error validating the SSL certificate";
+            }
         }
 
         async function getPageTitle(url) {
-            const controller = new AbortController();
-            const { signal } = controller;
-        
-            setTimeout(() => controller.abort(), 5000);
-        
             try {
-                const response = await fetch(url, { agent, signal });
+                const response = await safeFetch(url, { method: "GET" });
                 const body = await response.text();
                 const root = parse(body);
                 const title = root.querySelector("title")?.text;
@@ -231,13 +219,8 @@ module.exports = {
         }
         
         async function getMetadata(url) {
-            const controller = new AbortController();
-            const { signal } = controller;
-        
-            setTimeout(() => controller.abort(), 5000);
-        
             try {
-                const response = await fetch(url, { agent, signal });
+                const response = await safeFetch(url, { method: "GET" });
                 const body = await response.text();
                 const root = parse(body);
         
@@ -275,7 +258,6 @@ module.exports = {
                     headers: {
                         "x-apikey": process.env.VIRUS_TOTAL_API_KEY,
                     },
-                    agent: agent,
                     signal: AbortSignal.timeout(5000),
                 });
 
@@ -336,27 +318,23 @@ module.exports = {
 
         async function followRedirect(url, removeSearchParams = false) {
             const redirects = [];
-            
-            const redirectFollower = async (innerURL) => {
-                if (!removeSearchParams) {
-                    redirects.push(innerURL); 
-                } else {
-                    const info = new URL(innerURL);
-                    redirects.push(info.origin + info.pathname);
-                }
-          
-                const res = await fetch(innerURL, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5000) });
-          
-                if (res.status >= 300 && res.status < 400) {
-                    const locationHeader = res.headers.get("location") || "";
-                    return await redirectFollower(locationHeader);
-                }
-          
-            };
-            
-            await redirectFollower(url);
+            let currentURL = new URL(url);
+
+            for (let count = 0; count <= MAX_REDIRECTS; count += 1) {
+                redirects.push(removeSearchParams
+                    ? currentURL.origin + currentURL.pathname
+                    : currentURL.href);
+
+                const response = await requestOnce(currentURL, { method: "HEAD" });
+                const location = response.headers.get("location");
+                if (response.status < 300 || response.status >= 400 || !location) break;
+                if (count === MAX_REDIRECTS) throw new Error("Too many redirects");
+                currentURL = new URL(location, currentURL);
+            }
+
             return redirects;
         }
+
     },
 };
 

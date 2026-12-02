@@ -1,17 +1,19 @@
-const { PermissionsBitField } = require("discord.js");
-const embedGenerator = require("@utils/helpers/embedGenerator");
-const { getLoopMode } = require("@root/utils/helpers/player/playerHelpers");
-const { QueryType, useMainPlayer, useQueue, QueryResolver } = require("discord-player");
-const { AttachmentExtractor } = require("@discord-player/extractor");
-const { SpotifyExtractor } = require("discord-player-spotify");
-const { YoutubeiExtractor } = require("discord-player-youtubei");
-const config = require("@utils/config/configUtils");
-const { searchWithPriorities, getProbableBridgeSource } = require("@root/utils/helpers/player/playerHelpers");
-const fs = require("fs");
-const isURL = require("@utils/functions/isURL");
-const { simpleFolderSearch } = require("simple-folder-search");
+import { PermissionsBitField } from "discord.js";
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import { getLoopMode } from "#root/utils/helpers/player/playerHelpers.js";
+import { QueryType, useMainPlayer, useQueue, QueryResolver } from "discord-player";
+import { AttachmentExtractor } from "@discord-player/extractor";
+import { SpotifyExtractor } from "discord-player-spotify";
+import * as discordPlayerYoutubei from "discord-player-youtubei";
+const { YoutubeiExtractor } = discordPlayerYoutubei;
+import config from "#utils/config/configUtils.js";
+import { searchWithPriorities, getProbableBridgeSource } from "#root/utils/helpers/player/playerHelpers.js";
+import fs from "fs";
+import isURL from "#utils/functions/isURL.js";
+import { safeFetch } from "#utils/helpers/safeFetch.js";
+import { simpleFolderSearch } from "simple-folder-search";
 
-module.exports = {
+export default {
     name: "play",
     description: "Play a song (works best with Deezer or Soundcloud links (YouTube breaks often))", 
     aliases: ["p"],
@@ -35,6 +37,15 @@ module.exports = {
     permissions: [PermissionsBitField.Flags.Connect],
     cooldown: 1000,
     inVoiceChannel: true,
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         const player = useMainPlayer();
         const queue = useQueue();
@@ -54,9 +65,14 @@ module.exports = {
 
         const attachment = message.attachments.first()?.attachment;
         let string = args.join(" ") || attachment || "Never gonna give you up";
-        const isDirectFile = !!attachment || (isURL(string) && /^https?:\/\/(cdn|media)\.discordapp\.(com|net)\/attachments\//i.test(string));
+        if (!attachment && isURL(string) && /\.(m3u8?|pls)(\?.*)?$/i.test(string)) string = await resolvePlaylistFile(string);
 
         const queryType = await awareQueryResolver(string, player, playerConfig);
+        const isDirectFile = !!attachment
+            || (isURL(string) && (
+                /^https?:\/\/(cdn|media)\.discordapp\.(com|net)\/attachments\//i.test(string)
+                || await isDirectMediaStream(string)
+            ));
         if (!isURL(string)) {
             queryType.canStream = false;
             queryType.type = "search";
@@ -95,7 +111,7 @@ module.exports = {
                         .filter(e => e.identifier !== AttachmentExtractor.identifier)
                         .map(e => e.identifier),
                 });
-                if (!research.hasTracks()) return await sentMessage.edit({ embeds: [embedGenerator.warning("No results found (the file must be an audio/video file)")] });
+                if (!research.hasTracks()) return await sentMessage.edit({ embeds: [embedGenerator.warning("No results found (the link must be a direct audio/video file or stream)")] });
             } else if (!queryType.canStream && queryType.type !== "playlist") {
                 if (
                     queryType.extractor?.identifier === SpotifyExtractor.identifier 
@@ -234,7 +250,7 @@ module.exports = {
 
             logger.music(`Playing [${finalTrack.title}] in [${message.member.voice.channel.name}]`);
 
-            embed = embedGenerator.info({
+            const embed = embedGenerator.info({
                 title: `${finalSearchResult.hasPlaylist() ? "Playlist" : "Track"} ${!queue?.currentTrack ? "now playing!" : "enqueued!"}`,
                 thumbnail: { url: finalTrack.thumbnail },
                 description: isURL(finalTrack.url) ? `[${finalTrack.title}](${finalTrack.url})` : finalTrack.title,
@@ -305,6 +321,43 @@ async function awareQueryResolver(query, player, playerConfig) {
 }
 
 /**
+ * Checks whether a URL serves audio/video directly (file or live stream) by reading its response headers
+ *
+ * @param {string} url
+ * @returns {Promise<boolean>}
+ */
+async function isDirectMediaStream(url) {
+    try {
+        const response = await safeFetch(url, { headersOnly: true, timeoutMs: 5000 });
+        const type = response.headers.get("content-type") || "";
+        return /^(audio\/|video\/|application\/ogg|application\/vnd\.apple\.mpegurl|raw\/pcm)/i.test(type);
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Resolves an .m3u/.pls file to the first stream URL it contains
+ *
+ * @param {string} url
+ * @returns {Promise<string>} The first stream URL, or the original URL on failure
+ */
+async function resolvePlaylistFile(url) {
+    try {
+        const response = await safeFetch(url, { timeoutMs: 7000, maxBytes: 64 * 1024 });
+        if (!response.ok) return url;
+        const text = await response.text();
+        for (const line of text.split(/\r?\n/)) {
+            const match = line.trim().match(/^(?:File\d+=)?(https?:\/\/\S+)$/i);
+            if (match) return match[1];
+        }
+    } catch (error) {
+        console.error("Failed to resolve playlist file:", error.message);
+    }
+    return url;
+}
+
+/**
  * Unshortens a URL using a HEAD request
  * 
  * @param {string} url - The URL to unshorten
@@ -312,11 +365,7 @@ async function awareQueryResolver(query, player, playerConfig) {
  */
 async function unshortenURL(url) {
     try {
-        const response = await fetch(url, {
-            method: "GET",
-            redirect: "follow",
-            signal: AbortSignal.timeout(7000),
-        });
+        const response = await safeFetch(url, { headersOnly: true, timeoutMs: 7000 });
 
         const { origin, pathname } = new URL(response.url);
         return origin + pathname;

@@ -1,14 +1,32 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
+import { broadcastEval } from "#utils/sharding/shardUtils.js";
 
-module.exports = {
+export default {
     name: "guilds",
     category: "owner",
     description: "Makes a list of the guilds the bot is in",
     private: true,
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         
-        const guilds = client.guilds.cache.sort((a, b) => b.joinedTimestamp - a.joinedTimestamp);
-        const guildCount = guilds.size;
+        // Gather the guilds of every shard
+        const { results } = await broadcastEval(client, (c) => c.guilds.cache.map(guild => ({
+            id: guild.id,
+            name: guild.name,
+            memberCount: guild.memberCount,
+            joinedTimestamp: guild.joinedTimestamp,
+            botCount: guild.members.cache.filter(member => member.user.bot).size,
+        })));
+        const guilds = results.flat().sort((a, b) => b.joinedTimestamp - a.joinedTimestamp);
+        const guildCount = guilds.length;
         let totalUsers = 0;
         let totalBots = 0;
         const serverPages = [];
@@ -27,13 +45,13 @@ module.exports = {
         const userCountArray = [];
         const botCountArray = [];
         guilds.forEach(guild => {
-            userCountArray.push(parseInt(guild.members.cache.filter(member => !member.user.bot).size));
-            botCountArray.push(parseInt(guild.members.cache.filter(member => member.user.bot).size));
-        }); 
+            userCountArray.push(guild.memberCount - guild.botCount);
+            botCountArray.push(guild.botCount);
+        });
 
         // Add fields for each guild
         guilds.forEach(guild => {
-            const botCount = guild.members.cache.filter(member => member.user.bot).size;
+            const botCount = guild.botCount;
             const userCount = guild.memberCount - botCount;
             const totalCount = guild.memberCount;
 

@@ -1,9 +1,14 @@
-const embedGenerator = require("@utils/helpers/embedGenerator");
-const GuildManager = require("@guildManager");
-const { fetchGeminiResponse } = require("@utils/helpers/fetchGeminiResponse");
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require("discord.js");
+import embedGenerator from "#utils/helpers/embedGenerator.js";
+import GuildManager from "#guildManager";
+import { fetchAIResponse } from "#utils/helpers/fetchAIResponse.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } from "discord.js";
 
-module.exports = {
+const PLAY_AI_SYSTEM_PROMPT = `You identify songs accurately from descriptions.
+Respond with only the verified song title and artist in this exact format: [Title] - [Artist].
+Do not guess when the description is ambiguous; provide your best supported match.
+Do not include explanations, quotes, Markdown, or any other text.`;
+
+export default {
     name: "playai",
     description: "Give a song description, and AI will try to find the song for you",
     usage: {
@@ -19,6 +24,15 @@ module.exports = {
     inVoiceChannel: true,
     inSameVoiceChannel: true,
     requiredENVs: ["GEMINI_API_KEY"],
+
+    /**
+     * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
+     * @param {import("discord.js").Client} client The Discord client instance
+     * @param {import("discord.js").Message} message The message object that triggered the command
+     * @param {string[]} args The command arguments
+     * @param {Object} flags The command flags
+     * @returns {Promise<void>}
+     */
     async execute(logger, client, message, args, flags) {
         if (!args.length)
             return message.reply({ embeds: [embedGenerator.warning("Please provide a song description.")] });
@@ -64,7 +78,15 @@ module.exports = {
                 if (wrongSongs.length > 0) 
                     prompt += `\n\nPrevious incorrect answers (this is a list of answers that the user already refuted as incorrect):\n${wrongSongs.join("\n")}`;
 
-                const aiResponse = await fetchGeminiResponse(prompt, process.env.GEMINI_API_KEY);
+                const aiResponse = await fetchAIResponse(
+                    prompt,
+                    process.env.GEMINI_API_KEY,
+                    undefined,
+                    undefined,
+                    undefined,
+                    "external",
+                    PLAY_AI_SYSTEM_PROMPT,
+                );
                 const regex = /^(.*?)\s*-\s*(.*?)$/;
                 const match = aiResponse.trim().replace(/\s+/g, " ").match(regex);
 
