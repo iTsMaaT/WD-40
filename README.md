@@ -5,9 +5,9 @@
 </h1>
 
 <p align="center">
-    <a href="https://discord.com/oauth2/authorize?client_id=1036485458827415633"><img src="https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&label=Add%20bot&labelColor=1b1c1d&logo=discord&logoColor=white&color=4c73df" alt="Add Cadence Discord bot"></a>&nbsp;
+    <a href="https://discord.com/oauth2/authorize?client_id=1036485458827415633"><img src="https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&label=Add%20bot&labelColor=1b1c1d&logo=discord&logoColor=white&color=4c73df" alt="Add WD-40 Discord bot"></a>&nbsp;
     <a href="https://discord.gg/pqKE2QZrFM"><img src="https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&label=Support%20Server&labelColor=1b1c1d&logo=discord&logoColor=white&color=4c73df" alt="Discord support server"></a>&nbsp;
-    <a href="https://github.com/iTsMaaT/WD-40/blob/develop/LICENSE"><img src="https://img.shields.io/github/license/mariusbegby/cadence-discord-bot?style=for-the-badge&label=License&labelColor=1b1c1d&logo=github&logoColor=white&color=4c73df" alt="WD-40 bot license"></a>
+    <a href="https://github.com/iTsMaaT/WD-40/blob/develop/LICENSE"><img src="https://img.shields.io/github/license/iTsMaaT/WD-40?style=for-the-badge&label=License&labelColor=1b1c1d&logo=github&logoColor=white&color=4c73df" alt="WD-40 bot license"></a>
     <br>
 </p>
 
@@ -18,6 +18,7 @@
 - [Features](#features)
 - [Adding to your server](#adding-to-your-server)
 - [Self-hosting](#self-hosting)
+- [Running the bot](#running-the-bot)
 - [Database](#database)
 - [Help and support](#help-and-support)
 
@@ -54,7 +55,9 @@ Good luck.
 2. Make sure to enable all privileged intents in the bot app if you want full functionality.
 3. Install [Node.js](https://nodejs.org/en/download/) >v22.22.X LTS and latest version of [FFmpeg](https://ffmpeg.org/download.html).
 4. Clone this repository (make sure to be on the production branch) and run `npm install` (use `npm install --legacy-peer-deps` if errors occur).
-5. Configure `.env` file in the root directory with your bot token and client id (details in `.env.example`).
+5. Create a `.env` file in the root directory with your bot token and client ID. `.env.example_full` lists every variable, and the table below explains them.
+6. Set up the [database](#database) (optional).
+7. [Start the bot](#running-the-bot).
 
 | Variable | Description |
 | - | - |
@@ -77,13 +80,17 @@ Good luck.
 | REDDIT_CLIENT_SECRET | The client secret for the Reddit API, which you can get from the [Reddit](https://www.reddit.com/prefs/apps) website. |
 | REDDIT_CLIENT_ID | The client ID for the Reddit API, which you can get from the [Reddit](https://www.reddit.com/prefs/apps) website. |
 | REDDIT_REFRESH_TOKEN | The refresh token for the Reddit API, which you can get from the [Reddit](https://www.reddit.com/prefs/apps) website. |
+| REDDIT_USERNAME | Your Reddit username, sent in the User-Agent of Reddit API requests. |
 | YOUTUBE_COOKIE | A YouTube session cookie. It is recommended to get it from an alt account in an incognito tab. |
+| YOUTUBE_NETSCAPE_COOKIES_B64 | Your YouTube cookies exported as a Netscape `cookies.txt` file, then base64-encoded. |
 | DEEZER_MASTER_KEY | The master key for the Deezer API. |
 | DEEZER_ARL_COOKIE | Your deezer cookie. |
 | DATABASE_URL | The URL for the database, to create the DB, please refer to [DATABASE](#database) below. |
 | SENTRY_DSN | Sentry DSN to enable Sentry logging of ERROR/SEVERE/WARNING |
 | SPOTIFY_CLIENT_ID | Your Spotify's app client ID. |
-| SPOTIFY_CLIENT_SECRET | You Spotify's app client secret. |
+| SPOTIFY_CLIENT_SECRET | Your Spotify app's client secret. |
+| TOTAL_SHARDS | Number of shards to spawn. Defaults to `auto`, which uses the count Discord recommends. |
+| SHARD_READY_TIMEOUT | Milliseconds a shard gets to load and connect before its spawn is considered failed. Defaults to `180000`. |
 | - | - |
 | STATUS_CHANNEL_ID | The ID of the channel where the bot will post status updates. |
 | MEMBERS_UPDATE_ID | The ID of the channel where the bot will post member updates. |
@@ -107,7 +114,22 @@ If you wish to add your own library, make a music folder in the root of the proj
 
 You can also configure the file extensions in the config file.
 
-4. Set up the database.
+# Running the bot
+
+```sh
+npm start
+```
+
+This runs `index.js`, a sharding manager that runs the validators and database migrations once, then spawns one `bot.js` process per shard and restarts any shard that dies. The local AI model is also loaded once in the manager and shared by all shards.
+
+| Script | What it does |
+| - | - |
+| `npm start` | Starts the bot through the sharding manager (use this in production). |
+| `npm run start:dev` | Same, with deprecation and warning stack traces enabled. |
+| `npm run start:standalone` | Starts a single `bot.js` process without sharding. |
+| `npm run lint` | Runs ESLint on the project. |
+
+Set `SERVER=dev` (and optionally `DEV_TOKEN`) to run a development instance that only responds to `OWNER_ID`.
 
 # Database
 
@@ -149,7 +171,7 @@ If you need help, feel free to join the [support server](https://discord.gg/pqKE
 
 # Known issues
 
-If you are hosting on a VPS and use Youtube for the music part, your IP might get blocked by YouTube as it systematically blocks IPs that are from a VPS, in this case, you can disable YouTube and use Deezer or SoundCloud instead by modifying the config in `utils/config/config.json`.
+If you are hosting on a VPS and use Youtube for the music part, your IP might get blocked by YouTube as it systematically blocks IPs that are from a VPS, in this case, you can disable YouTube and use Deezer or SoundCloud instead by modifying the config in `utils/config/config.jsonc`.
 
 [JavaScript-Badge]: https://img.shields.io/badge/JavaScript-%23323330.svg?style=flat&logo=javascript&logoColor=%23F7DF1E
 [JavaScript-Url]: https://en.wikipedia.org/wiki/JavaScript "JavaScript"
