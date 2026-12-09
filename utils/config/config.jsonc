@@ -144,14 +144,15 @@
                     "attemptYoutubeSearchEvenIfDisabled": {
                         "usingScraping": false                 // Attempt to search using scraping
                     },
-                    "useCookie": true                          // Use cookies for authentication
+                    "useCookie": true,                         // Use cookies for authentication
+                    "streamOrder": ["sabr", "yt-dlp"]          // Stream methods tried in order (peer, adaptive, sabr, yt-dlp). adaptive is broken by YouTube changes
                 }
             },
             "Soundcloud": {
                 "enabled": true,
                 "canStream": true,
                 "canBridge": true,
-                "priority": 10,
+                "priority": 9,                                 // Must stay below Youtubei's effective priority (Youtubei.priority - 1) so failed tracks bridge to YouTube first
                 "config": {}
             },
             "Spotify": {

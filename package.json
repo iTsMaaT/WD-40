@@ -49,18 +49,18 @@
     "discord-player": "^7.2.0",
     "discord-player-applemusic": "^1.0.3",
     "discord-player-deezer": "^2.6.0",
-    "discord-player-soundcloud": "^1.0.7",
+    "discord-player-soundcloud": "^1.1.1",
     "discord-player-soundgasm": "^1.1.6",
     "discord-player-spotify": "^1.1.9",
     "discord-player-subsonic": "^1.0.1",
     "discord-player-tts": "^1.0.9",
-    "discord-player-youtubei": "^3.1.0",
+    "discord-player-youtubei": "^3.1.4",
     "discord-voip": "^7.2.0",
     "discord.js": "^14.27.0",
     "distube": "^5.2.3",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.3",
-    "googlevideo": "^4.1.1",
+    "googlevideo": "^5.2.0",
     "heapdump": "^0.3.15",
     "mediabunny": "^1.61.0",
     "mysql2": "^3.24.4",
@@ -71,7 +71,7 @@
     "simple-folder-search": "^2.3.1",
     "simple-ytdl-core": "^1.2.4",
     "youtube-dl-exec": "^3.1.15",
-    "youtubei.js": "^17.2.0"
+    "youtubei.js": "^18.3.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -85,5 +85,15 @@
     "#functions/*": "./utils/functions/*",
     "#config/*": "./utils/config/*",
     "#guildManager": "./utils/guildManager/guildManager.js"
+  },
+  "allowScripts": {
+    "youtube-dl-exec": true,
+    "better-sqlite3": true,
+    "node-av": true,
+    "heapdump": true,
+    "node-llama-cpp": true,
+    "esbuild": true,
+    "protobufjs": true,
+    "@google/genai": false
   }
 }
