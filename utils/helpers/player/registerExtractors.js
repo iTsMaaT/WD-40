@@ -422,12 +422,15 @@ async function reload(player) {
  */
 function getYoutubeExtractorOptions(playerconfig) {
     /** @type {import("discord-player-youtubei").YoutubeOptions} */
-    const options = {};
+    const options = { downloads: {} };
+
+    if (Array.isArray(playerconfig?.streamOrder) && playerconfig.streamOrder.length)
+        options.downloads.trialOrder = playerconfig.streamOrder;
 
     if (playerconfig?.useCookie) {
         const { cookiePath, cookieHeader } = youtubeCookieHandler.getYoutubeCookies();
         if (cookieHeader) options.cookie = cookieHeader;
-        if (cookiePath) options.downloads = { ytdlp: { cookiePath } };
+        if (cookiePath) options.downloads.ytdlp = { cookiePath };
     }
 
     return options;
