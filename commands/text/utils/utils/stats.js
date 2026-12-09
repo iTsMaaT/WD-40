@@ -7,7 +7,7 @@ import { getExecutedCommandCount } from "#utils/helpers/executedCommandCount.js"
 import DB from "#root/utils/db/databaseManager.js";
 import GuildManager from "#guildManager";
 import { toEngineerNotation } from "#functions/formattingFunctions.js";
-import Chart from "chart.js/auto";
+import Chart, { BasicPlatform } from "chart.js/auto";
 import { createCanvas } from "@napi-rs/canvas";
 import { AttachmentBuilder } from "discord.js";
 import config from "#utils/config/configUtils.js";
@@ -248,7 +248,7 @@ async function processQueue() {
             type: "line",
             // A jsdom window is installed by the YouTube token helper in production.
             // Force Chart.js to use its non-DOM platform with the native canvas below.
-            platform: Chart.BasicPlatform,
+            platform: BasicPlatform,
             data: {
                 datasets: [{
                     label: "Users Joined Over Time",
