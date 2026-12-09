@@ -24,8 +24,8 @@ function youtubeCookieHandler() {
 
         const cookiePath = path.join(import.meta.dirname, "cookies.txt");
 
-        // Write cookies to file
-        fs.writeFileSync(cookiePath, cookies, "utf8");
+        // Write cookies to file (normalized so yt-dlp accepts it)
+        fs.writeFileSync(cookiePath, normalizeNetscapeCookies(cookies), "utf8");
         logger.info("[YouTube Cookie Handler] Cookies written to file successfully");
 
         return cookiePath;
@@ -33,6 +33,26 @@ function youtubeCookieHandler() {
         logger.error("[YouTube Cookie Handler] Error handling cookies:", error);
         return null;
     }
+}
+
+/**
+ * yt-dlp rejects cookie files that lack the "# Netscape HTTP Cookie File" header line
+ * or that have decimal expiry timestamps (some browser extensions export e.g. 1812408060.529)
+ *
+ * @param {string} content
+ * @returns {string}
+ */
+function normalizeNetscapeCookies(content) {
+    const lines = content.replace(/\r\n/g, "\n").split("\n").map((line) => {
+        const fields = line.split("\t");
+        if (fields.length !== 7 || line.startsWith("# ")) return line;
+        if (/^\d+\.\d+$/.test(fields[4])) fields[4] = String(Math.round(Number(fields[4])));
+        return fields.join("\t");
+    });
+
+    if (!/^# (Netscape )?HTTP Cookie File/.test(lines[0])) lines.unshift("# Netscape HTTP Cookie File");
+
+    return lines.join("\n");
 }
 
 /**

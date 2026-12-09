@@ -74,7 +74,7 @@ export default {
         const ping = `${client.ws.ping}ms` + (Shards > 1 ? ` (average: ${averagePing(globalStats.pings)}ms)` : "");
         const botAge = formatDuration(Date.now() - client.user.createdAt);
         const botJoinDate = message.guild.joinedAt;
-        const totalExecutedCommands = executedCommandCount ?? (DB.dbExists() ? "N/A (still counting, try again soon)" : "N/A (DB not connected)");
+        const totalExecutedCommands = executedCommandCount ?? (DB.dbExists() ? "N/A (counter unavailable)" : "N/A (DB not connected)");
         const VoicesPlaying = globalStats.voiceConnections;
         const totalTracks = globalStats.tracks;
         const totalListeners = globalStats.listeners;

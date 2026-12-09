@@ -90,4 +90,9 @@ const snowflake = mysqlTable("Snowflake", {
     };
 });
 
-export { blacklist, guildsettings, logs, reactions, responses, snowflake };
+const counters = mysqlTable("Counters", {
+    name: varchar("Name", { length: 64 }).primaryKey().notNull(),
+    value: bigint("Value", { mode: "number" }).default(0).notNull(),
+});
+
+export { blacklist, guildsettings, logs, reactions, responses, snowflake, counters };

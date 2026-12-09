@@ -89,4 +89,9 @@ const snowflake = sqliteTable("Snowflake", {
     };
 });
 
-export { blacklist, guildsettings, logs, reactions, responses, snowflake };
+const counters = sqliteTable("Counters", {
+    name: text("Name").primaryKey().notNull(),
+    value: integer("Value", { mode: "number" }).default(0).notNull(),
+});
+
+export { blacklist, guildsettings, logs, reactions, responses, snowflake, counters };

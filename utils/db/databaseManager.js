@@ -52,10 +52,14 @@ class DatabaseManager {
             // Run migration that needs to be run
             (async () => {
                 const conn = await this._dbPool.getConnection();
-                const res = await migrateMysql(conn);
-                this._dbPool.releaseConnection(conn);
-                return res;
-            })().then(console.info("Database migrations were executed successfully."));
+                try {
+                    return await migrateMysql(conn);
+                } finally {
+                    this._dbPool.releaseConnection(conn);
+                }
+            })()
+                .then(() => console.info("Database migrations were executed successfully."))
+                .catch((error) => console.error("Database migrations failed:", error));
 
             // Get the necessary drizzle driver for MYSQL
             drizzle = drizzleMysql;

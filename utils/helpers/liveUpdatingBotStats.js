@@ -64,7 +64,7 @@ class LiveUpdatingBotStats {
         const totalTracks = globalStats.tracks;
         const totalListeners = globalStats.listeners;
         const executedCommandCount = await getExecutedCommandCount();
-        const totalExecutedCommands = executedCommandCount ?? (DB.dbExists() ? "N/A (still counting)" : "N/A (DB not connected)");
+        const totalExecutedCommands = executedCommandCount ?? (DB.dbExists() ? "N/A (counter unavailable)" : "N/A (DB not connected)");
 
         const severeLogCount = logger.logCounts.severe;
         const errorLogCount = logger.logCounts.error;
