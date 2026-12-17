@@ -77,9 +77,8 @@ export default {
         console.log("Discord.js version: " + discordjsVersion);
         const shardCount = totalShardCount(client);
         console.log(`${shardLabel(client)} ready (${shardCount} shard${shardCount > 1 ? "s" : ""} in total)`);
-        config.set("SUPERUSER_WHITELIST", [...config.get("SUPERUSER_WHITELIST"), process.env.OWNER_ID]);
+        config.applyRuntimeOverrides();
         console.log(`Whitelisted users: ${config.get("SUPERUSER_WHITELIST").join(", ")}`);
-        if (process.env.SERVER == "dev") config.set("defaultSuperuserState", true);
         console.log(`Debug is ${config.get("defaultDebugState") ? "en" : "dis"}abled`);
         console.log(`Superuser is ${config.get("defaultSuperuserState") ? "en" : "dis"}abled`);
 

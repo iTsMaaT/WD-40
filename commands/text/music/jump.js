@@ -79,20 +79,22 @@ export default {
                 time: 15000,
             });
 
+            row.components.forEach((component) => component.setDisabled(true));
+
             if (interaction.customId === "confirmJump") {
-                await jumpConfirmationMessage.edit({ embeds: [embedGenerator.info({ title: "Jumping to song..." })] });
+                // Answer the click right away: Discord drops interactions not answered within 3 seconds,
+                // and skipTo() only resolves once the new track has started, which can take longer
+                await interaction.update({ embeds: [embedGenerator.info({ title: "Jumping to song..." })], components: [row] });
                 await queue.node.skipTo(trackResolvable);
                 jumpConfirmationEmbed.data.title = "Jumped to song";
                 await jumpConfirmationMessage.edit({ embeds: [jumpConfirmationEmbed] });
             } else if (interaction.customId === "cancel") {
-                await jumpConfirmationMessage.edit({ embeds: [embedGenerator.info({ title: "Cancelled" })] });
+                await interaction.update({ embeds: [embedGenerator.info({ title: "Cancelled" })], components: [row] });
             }
-
-            row.components.forEach((component) => component.setDisabled(true));
-            await interaction.update({ components: [row] });
         } catch (error) {
             logger.error(error);
-            await jumpConfirmationMessage.edit({ embeds: [embedGenerator.error("An error occurred while jumping to the song")] });
+            row.components.forEach((component) => component.setDisabled(true));
+            await jumpConfirmationMessage.edit({ embeds: [embedGenerator.error("An error occurred while jumping to the song")], components: [row] });
         }
     },
 };

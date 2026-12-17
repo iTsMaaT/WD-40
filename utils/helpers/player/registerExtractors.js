@@ -11,12 +11,27 @@ import { SubsonicExtractor } from "discord-player-subsonic";
 import { directMediaPlugin } from "#utils/helpers/player/directMediaPlugin.js";
 import { startInterceptor } from "#utils/helpers/player/interceptor.js";
 import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
+import { traceStream } from "#utils/helpers/player/streamTrace.js";
+import { prefetchStream } from "#utils/helpers/player/prefetchStream.js";
+import { Readable } from "node:stream";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
 import config from "#utils/config/configUtils.js";
 import logger from "#utils/log.js";
 
 import { Log } from "youtubei.js";
+import { Logger as GoogleVideoLogger, LogLevel as GoogleVideoLogLevel } from "googlevideo/utils";
 Log.setLevel(Log.Level.NONE);
+
+// googlevideo (YouTube SABR streams) prints to the console and hides warnings by default, so a stream
+// aborting only showed its last error, not the stalls and failed requests before it. Sent to the debug log
+// with discordPlayer.logPlayerEvents on (read on every message so ">config reload" can toggle it).
+const googleVideoLogger = GoogleVideoLogger.getInstance();
+googleVideoLogger.log = (level, tag, ...messages) => {
+    // Errors and warnings only, its debug level logs every request
+    if (level > GoogleVideoLogLevel.WARN || !config.get("discordPlayer")?.logPlayerEvents) return;
+    const text = messages.map((message) => message instanceof Error ? message.message : String(message)).join(" ");
+    logger.debug(`[googlevideo] ${GoogleVideoLogLevel[level]} [${tag}] ${text.slice(0, 500)}`);
+};
 
 const discordPlayerConfig = config.get("discordPlayer");
 const extractors = discordPlayerConfig?.extractors || {};
@@ -71,16 +86,21 @@ async function initPlayer(client) {
  * - v8 stops at the first extractor that throws while matching or bridging, and only falls back to
  *   bridging when stream() returns nothing (a throw fails the track). v7 caught those errors and moved on,
  *   so they are turned into "no result" here to keep the v7 fallback behaviour.
+ * - With discordPlayer.logPlayerEvents on, the streams it returns are traced (see streamTrace.js), to see
+ *   when and how a source stream ends.
  * - With matchBridges, bridge() checks what it found instead of streaming the first search result
  *   (see bridgeMatcher.js), and passes the track on to the next extractor when nothing matches well enough.
+ * - With prefetchBytes, the streams it returns are read ahead of the player (see prefetchStream.js).
  *
  * @template {typeof import("discord-player").BaseExtractor} T
  * @param {T} Extractor
  * @param {number | undefined} priority
- * @param {boolean} [matchBridges]
+ * @param {{ matchBridges?: boolean, prefetchBytes?: number }} [options]
  * @returns {T}
  */
-function legacyExtractor(Extractor, priority, matchBridges = false) {
+function legacyExtractor(Extractor, priority, { matchBridges = false, prefetchBytes = 0 } = {}) {
+    const name = Extractor.name.replace(/^_+|Extractor$/g, "");
+
     return class extends Extractor {
         constructor(...args) {
             super(...args);
@@ -98,7 +118,13 @@ function legacyExtractor(Extractor, priority, matchBridges = false) {
 
         async stream(track) {
             try {
-                return (await super.stream(track)) ?? undefined;
+                let result = (await super.stream(track)) ?? undefined;
+                if (!(result instanceof Readable)) return result;
+                // Read on every call so ">config reload" can turn it on without a restart. Traced before
+                // prefetching, so the trace shows when the source itself ended, not when the player got there
+                if (config.get("discordPlayer")?.logPlayerEvents) result = traceStream(result, `${name} "${track.title}" (${track.duration})`);
+                if (prefetchBytes > 0) result = prefetchStream(result, prefetchBytes);
+                return result;
             } catch (error) {
                 this.debug(`stream() failed, falling back to bridging: ${error?.message ?? error}`);
                 return undefined;
@@ -121,7 +147,6 @@ function legacyExtractor(Extractor, priority, matchBridges = false) {
          * @param {import("discord-player").Track} track
          */
         async matchedBridge(track) {
-            const name = Extractor.name.replace(/^_+|Extractor$/g, "");
             const query = buildBridgeQuery(track);
             const result = await this.handle(query, { type: QueryType.AUTO_SEARCH, requestedBy: track.requestedBy });
             const candidates = (result?.tracks ?? []).slice(0, bridgeMatching.candidates ?? 5);
@@ -159,11 +184,11 @@ function shouldMatchBridges(entry) {
  * @param {typeof import("discord-player").BaseExtractor} Extractor
  * @param {object} options
  * @param {number | undefined} priority
- * @param {boolean} [matchBridges] Check bridged tracks instead of streaming the first search result
+ * @param {{ matchBridges?: boolean, prefetchBytes?: number }} [wrapperOptions] See legacyExtractor()
  */
-async function registerLegacy(player, Extractor, options, priority, matchBridges = false) {
+async function registerLegacy(player, Extractor, options, priority, wrapperOptions = {}) {
     try {
-        return await player.extractors.register(legacyExtractor(Extractor, priority, matchBridges), options ?? {});
+        return await player.extractors.register(legacyExtractor(Extractor, priority, wrapperOptions), options ?? {});
     } catch (error) {
         logger.error(`Failed to register ${Extractor.identifier}:`, error);
         return null;
@@ -192,19 +217,23 @@ async function registerExtractors(player) {
 
     if (extractors.Soundcloud.enabled) {
         logger.info("Loading Soundcloud extractor...");
-        await registerLegacy(player, SoundcloudExtractor, extractors.Soundcloud.config, extractors.Soundcloud.priority, shouldMatchBridges(extractors.Soundcloud));
+        await registerLegacy(player, SoundcloudExtractor, extractors.Soundcloud.config, extractors.Soundcloud.priority, { matchBridges: shouldMatchBridges(extractors.Soundcloud) });
     }
 
     if (extractors.Youtubei.enabled || extractors.Youtubei.config.attemptYoutubeSearchEvenIfDisabled.useScraping) {
         logger.info("Loading YoutubeiExtractor extractor...");
         // One below the configured priority, as before (see the Soundcloud priority comment in config.jsonc)
         const priority = extractors.Youtubei.priority ? extractors.Youtubei.priority - 1 : undefined;
-        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, shouldMatchBridges(extractors.Youtubei));
+        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, {
+            matchBridges: shouldMatchBridges(extractors.Youtubei),
+            // SABR streams abort when they aren't read for a while, see prefetchStream.js
+            prefetchBytes: (extractors.Youtubei.prefetchMB ?? 64) * 1024 * 1024,
+        });
     }
 
     if (extractors.Deezer.enabled) {
         logger.info("Loading Deezer extractor...");
-        await registerLegacy(player, DeezerExtractor, getDeezerExtractorOptions(extractors.Deezer.config), extractors.Deezer.priority, shouldMatchBridges(extractors.Deezer));
+        await registerLegacy(player, DeezerExtractor, getDeezerExtractorOptions(extractors.Deezer.config), extractors.Deezer.priority, { matchBridges: shouldMatchBridges(extractors.Deezer) });
     }
 
     if (extractors.Spotify.enabled) {

@@ -133,6 +133,18 @@ export default {
                 await message.reply({ embeds: [configEmbed] });
                 break;
             }
+            case "reload": {
+                // Re-reads config.jsonc on every shard. Values changed with "set" are replaced by the file's.
+                // Settings read only at startup (extractors, crossfade, bridge matching, ...) still need a restart.
+                try {
+                    await syncConfig(client, "reload");
+                } catch (error) {
+                    return await message.reply({ embeds: [embedGenerator.error(`Failed to reload the configuration: ${error.message}`)] });
+                }
+                const configEmbed = createConfigEmbed("Configuration", "Reloaded the configuration from config.jsonc\nSettings only read at startup (extractors, crossfade, bridge matching, ...) still need a restart.");
+                await message.reply({ embeds: [configEmbed] });
+                break;
+            }
             case "has": {
                 const hasKey = config.has(key);
                 const configEmbed = createConfigEmbed("Configuration", `**${key}** ${hasKey ? "exists" : "does not exist"}`);
@@ -153,6 +165,7 @@ export default {
                     "set <key> <value>: Set the value of a specific configuration key\n" +
                     "reset <key>: Reset the value of a specific configuration key\n" +
                     "resetall: Reset all configuration keys\n" +
+                    "reload: Re-read config.jsonc (replaces values changed with set)\n" +
                     "has <key>: Check if a specific configuration key exists\n" +
                     "delete <key>: Delete a specific configuration key\n" +
                     "```");
