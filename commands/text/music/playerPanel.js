@@ -114,6 +114,9 @@ export default {
             if (!queue || !queue.currentTrack)
                 return await interaction.update({ embeds: [embedGenerator.error("There is nothing playing right now.")], components: [] });
 
+            // Acknowledge the click right away: Discord drops interactions not answered within 3 seconds, and
+            // skip / back / track selection only resolve once the new track has started, which can take longer
+            await interaction.deferUpdate();
 
             try {
                 switch (interaction.customId) {
@@ -147,6 +150,12 @@ export default {
             await wait(500);
 
             const updatedTrack = queue.currentTrack;
+            // Stopped, or skipped past the last track
+            if (!updatedTrack) {
+                collector.stop("nothingPlaying");
+                return await interaction.editReply({ embeds: [embedGenerator.info("There is nothing playing anymore.")], components: [] });
+            }
+
             const updatedEmbed = embedGenerator.info({
                 title: "Now Playing",
                 description:
@@ -171,11 +180,14 @@ export default {
             stopButton.setDisabled(!queue || !queue.tracks.store.length);
             shuffleButton.setDisabled(!queue || !queue.tracks.size < 2);
 
-            await interaction.update({ embeds: [updatedEmbed], components: [row, row2] });
+            await interaction.editReply({ embeds: [updatedEmbed], components: [row, row2] });
         });
 
-        collector.on("end", async () => {
+        collector.on("end", async (collected, reason) => {
             const updatedTrack = queue.currentTrack;
+            // Already replaced by the "nothing playing" message (or there is no track to show anymore)
+            if (reason === "nothingPlaying") return;
+            if (!updatedTrack) return await sentMessage.edit({ embeds: [embedGenerator.info("There is nothing playing anymore.")], components: [] }).catch(() => null);
             const updatedEmbed = embedGenerator.info({
                 title: "Now Playing",
                 description:
