@@ -12,8 +12,7 @@ import { directMediaPlugin } from "#utils/helpers/player/directMediaPlugin.js";
 import { startInterceptor } from "#utils/helpers/player/interceptor.js";
 import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
 import { traceStream } from "#utils/helpers/player/streamTrace.js";
-import { bufferStream } from "#utils/helpers/player/bufferStream.js";
-import { withCheckedSabr } from "#utils/helpers/player/youtubeSabrStream.js";
+import { awaitFirstData } from "#utils/helpers/player/awaitFirstData.js";
 import { Readable } from "node:stream";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
 import config from "#utils/config/configUtils.js";
@@ -92,15 +91,15 @@ async function initPlayer(client) {
  * - With matchBridges, bridge() checks what it found instead of streaming the first search result
  *   (see bridgeMatcher.js), and passes the track on to the next extractor when nothing matches well enough.
  * - The streams it returns only count once they give data, so one that fails right away is bridged instead of
- *   failing the track. With prefetchBytes, they are also read ahead of the player (see bufferStream.js).
+ *   failing the track (see awaitFirstData.js).
  *
  * @template {typeof import("discord-player").BaseExtractor} T
  * @param {T} Extractor
  * @param {number | undefined} priority
- * @param {{ matchBridges?: boolean, prefetchBytes?: number }} [options]
+ * @param {{ matchBridges?: boolean }} [options]
  * @returns {T}
  */
-function legacyExtractor(Extractor, priority, { matchBridges = false, prefetchBytes = 0 } = {}) {
+function legacyExtractor(Extractor, priority, { matchBridges = false } = {}) {
     const name = Extractor.name.replace(/^_+|Extractor$/g, "");
 
     return class extends Extractor {
@@ -122,12 +121,11 @@ function legacyExtractor(Extractor, priority, { matchBridges = false, prefetchBy
             try {
                 let result = (await super.stream(track)) ?? undefined;
                 if (!(result instanceof Readable)) return result;
-                // Read on every call so ">config reload" can turn it on without a restart. Traced before
-                // prefetching, so the trace shows when the source itself ended, not when the player got there
+                // Read on every call so ">config reload" can turn it on without a restart
                 if (config.get("discordPlayer")?.logPlayerEvents) result = traceStream(result, `${name} "${track.title}" (${track.duration})`);
-                const buffered = await bufferStream(result, prefetchBytes);
-                if (!buffered) this.debug("stream() gave no data, falling back to bridging");
-                return buffered ?? undefined;
+                const stream = await awaitFirstData(result);
+                if (!stream) this.debug("stream() gave no data, falling back to bridging");
+                return stream ?? undefined;
             } catch (error) {
                 this.debug(`stream() failed, falling back to bridging: ${error?.message ?? error}`);
                 return undefined;
@@ -187,7 +185,7 @@ function shouldMatchBridges(entry) {
  * @param {typeof import("discord-player").BaseExtractor} Extractor
  * @param {object} options
  * @param {number | undefined} priority
- * @param {{ matchBridges?: boolean, prefetchBytes?: number }} [wrapperOptions] See legacyExtractor()
+ * @param {{ matchBridges?: boolean }} [wrapperOptions] See legacyExtractor()
  */
 async function registerLegacy(player, Extractor, options, priority, wrapperOptions = {}) {
     try {
@@ -227,13 +225,7 @@ async function registerExtractors(player) {
         logger.info("Loading YoutubeiExtractor extractor...");
         // One below the configured priority, as before (see the Soundcloud priority comment in config.jsonc)
         const priority = extractors.Youtubei.priority ? extractors.Youtubei.priority - 1 : undefined;
-        // Its SABR streams stop after a minute when YouTube refuses their PO token, instead of falling back, see youtubeSabrStream.js
-        const streamOrder = extractors.Youtubei.config?.streamOrder ?? [];
-        await registerLegacy(player, withCheckedSabr(YoutubeExtractor, streamOrder), getYoutubeExtractorOptions(extractors.Youtubei.config), priority, {
-            matchBridges: shouldMatchBridges(extractors.Youtubei),
-            // Downloaded ahead of playback, see bufferStream.js
-            prefetchBytes: (extractors.Youtubei.prefetchMB ?? 64) * 1024 * 1024,
-        });
+        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, { matchBridges: shouldMatchBridges(extractors.Youtubei) });
     }
 
     if (extractors.Deezer.enabled) {
