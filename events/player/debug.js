@@ -10,7 +10,8 @@ export default {
      * @param {string} log The player debug message.
      */
     execute(client, logger, log) {
-        if (config.get("discordPlayer").logPlayerEvents) 
+        // Crossfade decisions are always logged (few lines per track change, useful to see why a fade didn't happen)
+        if (config.get("discordPlayer").logPlayerEvents || String(log).includes(": crossfade "))
             logger.debug("Player event:", log);
     },
 };

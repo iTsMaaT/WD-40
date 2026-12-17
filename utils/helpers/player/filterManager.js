@@ -1,47 +1,43 @@
+/** @type {WeakMap<import("discord-player").GuildQueue, FilterManager>} */
+const managers = new WeakMap();
+
+/**
+ * Keeps track of the custom FFmpeg filters (config discordPlayer.ffmpegFilters) enabled on a queue
+ * and applies them as one raw filter graph through Remedia (queue.filters.setRaw).
+ * Remedia applies a new graph at the next audio boundary without restarting the stream.
+ */
 class FilterManager {
+    /**
+     * @param {import("discord-player").GuildQueue} queue
+     * @param {Record<string, string[]>} filters Filter name to FFmpeg filter list
+     */
     constructor(queue, filters = {}) {
-        this._volume = 0.5;
         this.queue = queue;
         this.filters = filters;
+        /** @type {Map<string, string>} */
         this.enabledFilters = new Map();
     }
 
-    // Formatted in <FilterName::ffmpegProperty, value>
     _buildFilterChain() {
-        const finalChain = [...this.enabledFilters.values()];
-
-        if (this._volume < 1) finalChain.push(`volume=${this._volume}`);
-
-        return finalChain.join(",");
+        return [...this.enabledFilters.values()].join(",");
     }
 
     isToggled(key) {
         return this.enabledFilters.has(key);
     }
 
-    toggle(key) {
-        const isToggled = this.enabledFilters.has(key);
-
-        if (isToggled) {
-            this.enabledFilters.delete(key);
-        } else {
-            const filterProperties = this.filters[key];
-            if (!Array.isArray(filterProperties)) throw new Error(`Unknown audio filter: ${key}`);
-            const joined = filterProperties.join(",");
-            this.enabledFilters.set(key, joined);
-        }
-
-        this._applyFilterChain();
-
-        return isToggled;
+    async toggle(key) {
+        const { disabled } = await this.toggleMany([key]);
+        return disabled.includes(key);
     }
 
     // Toggles several filters but only rebuilds the filter graph once
-    toggleMany(keys) {
+    async toggleMany(keys) {
         const uniqueKeys = [...new Set(keys)];
         for (const key of uniqueKeys)
             if (!Array.isArray(this.filters[key])) throw new Error(`Unknown audio filter: ${key}`);
 
+        const previous = new Map(this.enabledFilters);
         const enabled = [];
         const disabled = [];
         for (const key of uniqueKeys) {
@@ -54,34 +50,28 @@ class FilterManager {
             }
         }
 
-        this._applyFilterChain();
+        try {
+            await this._applyFilterChain();
+        } catch (error) {
+            // Remedia rejects invalid graphs and keeps the previous filters active
+            this.enabledFilters = previous;
+            throw error;
+        }
 
         return { enabled, disabled };
     }
 
-    clear() {
+    async clear() {
         this.enabledFilters.clear();
-        this._applyFilterChain();
+        await this._applyFilterChain();
     }
 
-    _applyFilterChain() {
-        if (!this.queue.metadata.changeFilter) throw new Error("No track is currently playing");
-
-        const finalFilterChain = this._buildFilterChain();
-
-        this.queue.metadata.changeFilter(finalFilterChain);
-    }
-
-    setVolume(volume) {
-        if (volume < 0 || volume > 100) throw new Error("Volume must be between 1 and 100");
-
-        this._volume = volume / 100;
-
-        this._applyFilterChain();
+    async _applyFilterChain() {
+        await this.queue.filters.setRaw(this._buildFilterChain() || null);
     }
 
     get volume() {
-        return Math.round(this._volume * 100);
+        return Math.round(this.queue.node.volume);
     }
 
     getEnabled() {
@@ -89,4 +79,19 @@ class FilterManager {
     }
 }
 
-export { FilterManager };
+/**
+ * Gets (or creates) the filter manager of a queue
+ * @param {import("discord-player").GuildQueue} queue
+ * @param {Record<string, string[]>} filters
+ * @returns {FilterManager}
+ */
+function getFilterManager(queue, filters) {
+    let manager = managers.get(queue);
+    if (!manager) {
+        manager = new FilterManager(queue, filters);
+        managers.set(queue, manager);
+    }
+    return manager;
+}
+
+export { FilterManager, getFilterManager };

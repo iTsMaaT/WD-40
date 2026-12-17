@@ -5,7 +5,7 @@ import {
     Song,
     Playlist as DistubePlaylist,
 } from "distube";
-import discordPlayer from "discord-player";
+import * as discordPlayer from "discord-player";
 const {
     BaseExtractor,
     ExtractorSearchContext,

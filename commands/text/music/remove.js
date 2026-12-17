@@ -41,11 +41,11 @@ export default {
             
         const query = matchedQueries[0];
         const targetPosition = isNaN(query) 
-            ? queue.tracks.map(track => track.title).indexOf(findBestMatch(algorithms.FUZZY_MATCH, query, queue.tracks.data.map(track => track.title)).match)
+            ? queue.tracks.map(track => track.title).indexOf(findBestMatch(algorithms.FUZZY_MATCH, query, queue.tracks.store.map(track => track.title)).match)
             : parseInt(query) - 1;
 
-        if (targetPosition >= queue.tracks.data.length || targetPosition < 0) 
-            return await message.reply({ embeds: [embedGenerator.error("Please enter a number between 1 and " + queue.tracks.data.length)] });
+        if (targetPosition >= queue.tracks.store.length || targetPosition < 0) 
+            return await message.reply({ embeds: [embedGenerator.error("Please enter a number between 1 and " + queue.tracks.store.length)] });
 
         const trackResolvable = queue.tracks.at(targetPosition);
 

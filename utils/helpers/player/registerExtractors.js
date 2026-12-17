@@ -1,6 +1,5 @@
-/* eslint-disable no-shadow */
-import { Player, AudioFilters, onBeforeCreateStream, onStreamExtracted, StreamType } from "discord-player";
-import { AttachmentExtractor } from "@discord-player/extractor";
+import { Player, QueryType } from "discord-player";
+import { lrclibPlugin } from "@discord-player/plugin-host";
 import { YoutubeExtractor } from "discord-player-youtubei";
 import { DeezerExtractor, NodeDecryptor } from "discord-player-deezer";
 import { SoundgasmExtractor } from "discord-player-soundgasm";
@@ -9,12 +8,10 @@ import { SoundcloudExtractor } from "discord-player-soundcloud";
 import { SpotifyExtractor } from "discord-player-spotify";
 import { AppleMusicExtractor } from "discord-player-applemusic";
 import { SubsonicExtractor } from "discord-player-subsonic";
-import { YoutubeSabrExtractor } from "#utils/helpers/youtubei/youtubeiExtractor.js";
+import { directMediaPlugin } from "#utils/helpers/player/directMediaPlugin.js";
 import { startInterceptor } from "#utils/helpers/player/interceptor.js";
+import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
-import { FilterManager } from "#utils/helpers/player/filterManager.js";
-import { PassThrough, Readable } from "stream";
-import * as NodeAV from "node-av";
 import config from "#utils/config/configUtils.js";
 import logger from "#utils/log.js";
 
@@ -23,383 +20,206 @@ Log.setLevel(Log.Level.NONE);
 
 const discordPlayerConfig = config.get("discordPlayer");
 const extractors = discordPlayerConfig?.extractors || {};
+const bridgeMatching = discordPlayerConfig?.bridgeMatching || {};
 
 /**
- * Initializes a new Player instance
- * 
- * @param {Client} client 
- * @returns 
+ * Creates the discord-player v8 Player. Audio is handled by an embedded Remedia engine in this process
+ * (it bundles FFmpeg and libopus, and speaks Discord voice itself), so the Player only needs a way to send
+ * voice gateway payloads and every raw gateway packet the client receives.
+ *
+ * @param {import("discord.js").Client} client
+ * @returns {Promise<Player>}
  */
 async function initPlayer(client) {
-    const [mediabunny, mediabunnyServer] = await Promise.all([
-        import("mediabunny"),
-        import("@mediabunny/server"),
-    ]);
-    const { ALL_FORMATS, AudioSample, AudioSampleSink, Input, ReadableStreamSource } = mediabunny;
-    const { registerMediabunnyServer, toAvFrame, AvFrameAudioSampleResource } = mediabunnyServer;
-
-    const player = new Player(client, {
-        skipFFmpeg: discordPlayerConfig?.skipFFmpeg,
-        ffmpegPath: discordPlayerConfig?.ffmpegPath,
+    const player = new Player({
+        send(guildId, payload) {
+            const guild = client.guilds.cache.get(guildId);
+            // Must throw when the payload can't be routed, so the Player can fail the connection attempt
+            if (!guild) throw new Error(`Guild ${guildId} is not cached on this shard.`);
+            return guild.shard.send(payload);
+        },
+        // Needed for leaveOnEmpty / pauseOnEmpty: the human (non-bot) users in a voice channel, null if unknown
+        async resolveVoiceChannelUsers(guildId, channelId) {
+            const channel = client.channels.cache.get(channelId);
+            if (!channel?.isVoiceBased()) return null;
+            return channel.members.filter((member) => !member.user.bot).map((member) => member.id);
+        },
+        plugins: [
+            lrclibPlugin(),
+            ...(extractors.Attachment?.enabled ? [directMediaPlugin()] : []),
+        ],
+        crossfade: getCrossfadeOptions(discordPlayerConfig?.crossfade),
+        // One embedded (in-process) Remedia node per shard; capacity = max simultaneous voice sessions it accepts
+        nodes: [{ id: "local", type: "embedded", capacity: discordPlayerConfig?.maxVoiceSessionsPerShard || 64 }],
     });
+
+    // Every raw packet, READY included, so the Player can follow voice states and servers
+    client.on("raw", (packet) => player.receive(packet));
+    client.once("clientReady", (readyClient) => {
+        player.initialize(readyClient.user.id).catch((error) => logger.error("Failed to initialize the player:", error));
+    });
+
     if (discordPlayerConfig?.downloadStreams) startInterceptor(player);
-
-    registerMediabunnyServer();
-
-    /**
-     * @type {WeakMap<import("discord-player").GuildQueue, number>}
-     */
-    const queueIndexTracker = new WeakMap();
-
-    const OUTPUT_FORMAT = "aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=stereo";
-
-    onStreamExtracted(async (stream, _, queue) => {
-        if (queue.filters.ffmpeg.filters.length > 0) return stream;
-
-        const currentIndex = (queueIndexTracker.get(queue) ?? 0) + 1;
-        queueIndexTracker.set(queue, currentIndex);
-
-        let webStream;
-        let abortController;
-        /** @type {Readable|null} */
-        let inputStream = null;
-
-        if (typeof stream === "string") {
-            abortController = new AbortController();
-            const response = await fetch(stream, {
-                signal: abortController.signal,
-            });
-            if (!response.ok || !response.body) {
-                const player = useMainPlayer();
-
-                player.debug(`[Mediabunny]: Failed to fetch web stream using fetch. Status code ${response.status}`);
-
-                return stream;
-            }
-
-            webStream = response.body;
-        } else {
-            inputStream = stream instanceof Readable ? stream : stream.stream;
-
-            webStream = Readable.toWeb(inputStream);
-        }
-
-        const input = new Input({
-            source: new ReadableStreamSource(webStream),
-            formats: ALL_FORMATS,
-        });
-
-        const audioTrack = await input.getPrimaryAudioTrack();
-        const passThrough = new PassThrough({
-            destroy(error, callback) {
-                abortController?.abort();
-                callback(error);
-            },
-        });
-
-        if (!queue.metadata.filterManager) {
-            queue.setMetadata({
-                ...(queue.metadata),
-                filterManager: new FilterManager(queue, discordPlayerConfig?.ffmpegFilters || {}),
-            });
-        }
-
-        const sink = new AudioSampleSink(audioTrack);
-
-        const initialFilters = [];
-
-        try {
-            initialFilters.push((queue.metadata.filterManager)._buildFilterChain());
-        } catch {
-            // no-op
-        } finally {
-            initialFilters.push(OUTPUT_FORMAT);
-        }
-
-        const init = initialFilters.join(",");
-
-        let filterApi = NodeAV.FilterAPI.create(init);
-
-        let currentFilterString = init;
-
-        function changeFilter(filterString) {
-            const filterStringFmt = !filterString ?
-                OUTPUT_FORMAT :
-                `${filterString},${OUTPUT_FORMAT}`;
-            if (currentFilterString === filterStringFmt) return;
-            const old = filterApi;
-            currentFilterString = filterStringFmt;
-            filterApi = NodeAV.FilterAPI.create(filterStringFmt);
-
-            setTimeout(() => {
-                old?.close();
-            }, 200);
-        };
-
-        queue.setMetadata({
-            ...queue.metadata,
-            changeFilter,
-        });
-
-        let isNaturalFinish = true;
-
-        function waitForDrainOrClose() {
-            if (passThrough.destroyed || passThrough.writableEnded) return Promise.resolve();
-            const isStale = () => {
-                return passThrough.destroyed || passThrough.writableEnded || queueIndexTracker.get(queue) !== currentIndex;
-            };
-
-            return new Promise((resolve) => {
-                const finish = () => {
-                    clearInterval(poll);
-                    passThrough.off("drain", finish);
-                    passThrough.off("close", finish);
-                    passThrough.off("error", finish);
-                    resolve();
-                };
-
-                const poll = setInterval(() => {
-                    if (isStale) {
-                        isNaturalFinish = false;
-                        finish();
-                    }
-                }, 250);
-
-                passThrough.once("drain", finish);
-                passThrough.once("close", finish);
-                passThrough.once("error", finish);
-
-                if (passThrough.destroyed || passThrough.writableEnded) finish();
-            });
-        }
-
-        (async () => {
-            let bufferCache = [];
-            try {
-                for await (const sample of sink.samples()) {
-                    if (passThrough.destroyed) {
-                        sample.close();
-                        break;
-                    }
-
-                    const frame = new NodeAV.Frame();
-                    frame.alloc();
-
-                    try {
-                        await toAvFrame(sample, frame);
-
-                        for await (const processedFrame of filterApi.frames(frame)) {
-                            const mSample = new AudioSample(new AvFrameAudioSampleResource(processedFrame));
-                            let finalBuffer;
-                            try {
-                                const pcmBuffer = new Int16Array(mSample.numberOfFrames * mSample.numberOfChannels);
-                                mSample.copyTo(pcmBuffer, {
-                                    planeIndex: 0,
-                                    format: "s16",
-                                });
-                                finalBuffer = Buffer.from(pcmBuffer.buffer, pcmBuffer.byteOffset, pcmBuffer.byteLength);
-                            } finally {
-                                mSample.close();
-                            }
-
-                            if (passThrough.destroyed) break;
-
-                            bufferCache.push(finalBuffer);
-
-                            if (bufferCache.length >= 3) {
-                                const concatBuffer = Buffer.concat(bufferCache);
-                                bufferCache = [];
-
-                                const isWriteable = passThrough.write(
-                                    concatBuffer,
-                                );
-
-                                if (!isWriteable) {
-                                    await waitForDrainOrClose();
-                                    if (passThrough.destroyed) break;
-                                }
-                            }
-                        }
-                    } catch (err) {
-                        logger.error("[Mediabunny Filter Error]", err);
-                        logger.error("Filter:", currentFilterString);
-                        logger.error("Frame:", {
-                            sampleRate: frame.sampleRate,
-                            channels: frame.channels,
-                            format: frame.format,
-                            pts: frame.pts,
-                        });
-                    } finally {
-                        frame?.unref();
-                        sample.close();
-                    }
-                }
-            } catch (error) {
-                passThrough.destroy(error);
-            } finally {
-                if (bufferCache.length > 0)
-                    passThrough.write(Buffer.concat(bufferCache));
-
-                abortController?.abort();
-
-                if (isNaturalFinish) 
-                    passThrough.end();
-                else if (passThrough.destroyed) 
-                    passThrough.destroy();
-                
-
-                if (inputStream && !inputStream.destroyed) 
-                    inputStream.destroy();
-                
-
-                if (!input.disposed) 
-                    input.dispose();
-                
-
-                filterApi?.close();
-            }
-        })();
-
-        return {
-            stream: passThrough,
-            $fmt: StreamType.Raw,
-        };
-    });
 
     return player;
 }
 
 /**
+ * Wraps a v7 extractor class for the v8 compatibility adapter:
+ * - v8 reads the priority when the extractor is registered, so it has to be set in the constructor
+ *   (changing `priority` after register() does nothing anymore).
+ * - v8 stops at the first extractor that throws while matching or bridging, and only falls back to
+ *   bridging when stream() returns nothing (a throw fails the track). v7 caught those errors and moved on,
+ *   so they are turned into "no result" here to keep the v7 fallback behaviour.
+ * - With matchBridges, bridge() checks what it found instead of streaming the first search result
+ *   (see bridgeMatcher.js), and passes the track on to the next extractor when nothing matches well enough.
+ *
+ * @template {typeof import("discord-player").BaseExtractor} T
+ * @param {T} Extractor
+ * @param {number | undefined} priority
+ * @param {boolean} [matchBridges]
+ * @returns {T}
+ */
+function legacyExtractor(Extractor, priority, matchBridges = false) {
+    return class extends Extractor {
+        constructor(...args) {
+            super(...args);
+            if (typeof priority === "number") this.priority = priority;
+        }
+
+        async validate(...args) {
+            try {
+                return await super.validate(...args);
+            } catch (error) {
+                this.debug(`validate() failed, skipping: ${error?.message ?? error}`);
+                return false;
+            }
+        }
+
+        async stream(track) {
+            try {
+                return (await super.stream(track)) ?? undefined;
+            } catch (error) {
+                this.debug(`stream() failed, falling back to bridging: ${error?.message ?? error}`);
+                return undefined;
+            }
+        }
+
+        async bridge(track, sourceExtractor, ...rest) {
+            try {
+                // A track from this same extractor isn't a bridge (it retries its own source), leave that as is
+                if (matchBridges && sourceExtractor?.identifier !== this.identifier) return await this.matchedBridge(track);
+                return (await super.bridge(track, sourceExtractor, ...rest)) ?? null;
+            } catch (error) {
+                this.debug(`bridge() failed, trying the next extractor: ${error?.message ?? error}`);
+                return null;
+            }
+        }
+
+        /**
+         * Searches this source for the track, streams the best match, or returns null when no result is close enough.
+         * @param {import("discord-player").Track} track
+         */
+        async matchedBridge(track) {
+            const name = Extractor.name.replace(/^_+|Extractor$/g, "");
+            const query = buildBridgeQuery(track);
+            const result = await this.handle(query, { type: QueryType.AUTO_SEARCH, requestedBy: track.requestedBy });
+            const candidates = (result?.tracks ?? []).slice(0, bridgeMatching.candidates ?? 5);
+            const best = pickBestMatch(track, candidates);
+            const minScore = bridgeMatching.minScore ?? 0.6;
+
+            if (!best || best.score < minScore) {
+                logger.debug(`[Bridge] ${name}: no match for "${track.title}" (searched "${query}", ${candidates.length} results${best ? `, best "${best.track.title}" scored ${best.score.toFixed(2)}: ${best.reason}` : ""})`);
+                return null;
+            }
+
+            const stream = await this.stream(best.track);
+            if (!stream) return null;
+            logger.debug(`[Bridge] ${name}: "${track.title}" -> "${best.track.title}" (score ${best.score.toFixed(2)}: ${best.reason})`);
+            track.bridgedTrack = best.track;
+            track.bridgedExtractor = this;
+            return stream;
+        }
+    };
+}
+
+/**
+ * Whether bridges to this extractor are checked: it must be able to stream and to be bridged to.
+ * @param {object} [entry] The extractor's config.discordPlayer.extractors entry
+ * @returns {boolean}
+ */
+function shouldMatchBridges(entry) {
+    return bridgeMatching.enabled !== false && !!entry?.canStream && !!entry?.canBridge;
+}
+
+/**
+ * Registers a v7 extractor through the v8 compatibility adapter
+ *
+ * @param {Player} player
+ * @param {typeof import("discord-player").BaseExtractor} Extractor
+ * @param {object} options
+ * @param {number | undefined} priority
+ * @param {boolean} [matchBridges] Check bridged tracks instead of streaming the first search result
+ */
+async function registerLegacy(player, Extractor, options, priority, matchBridges = false) {
+    try {
+        return await player.extractors.register(legacyExtractor(Extractor, priority, matchBridges), options ?? {});
+    } catch (error) {
+        logger.error(`Failed to register ${Extractor.identifier}:`, error);
+        return null;
+    }
+}
+
+/**
  * Registers all extractors
- * 
- * @param {Player} player 
- * @returns 
+ *
+ * @param {Player} player
+ * @returns
  */
 async function registerExtractors(player) {
-    const ffmpegFilters = discordPlayerConfig?.ffmpegFilters || {};
-    for (const filter of Object.entries(ffmpegFilters)) AudioFilters.define(filter[0], filter[1]);
-
-    onBeforeCreateStream(async (track, queryType, queue) => {
-        try {
-            if (track.extractor.identifier === DeezerExtractor.identifier ||
-                track.extractor.identifier === SoundcloudExtractor.identifier ||
-                track.extractor.identifier === YoutubeSabrExtractor.identifier ||
-                track.extractor.identifier === SubsonicExtractor.identifier ||
-                track.extractor.identifier === TTSExtractor.identifier ||
-                track.extractor.identifier === AttachmentExtractor.identifier
-            ) {
-                const rawStream = await track.extractor?.stream(track);
-                return rawStream;
-            }
-            return undefined;
-        } catch {
-            return undefined;
-        }
-    });
-
-    // const distubeExt = await player.extractors.register(distubePluginToExtractor(YouTubePlugin, { }));
-    // distubeExt.priority = extractors.Youtubei.priority ?? distubeExt.priority;
-
     if (extractors.Subsonic.enabled) {
-        const subsonicExt = await player.extractors.register(SubsonicExtractor, {
+        await registerLegacy(player, SubsonicExtractor, {
             username: process.env.SUBSONIC_USERNAME,
             password: process.env.SUBSONIC_PASSWORD,
             host: process.env.SUBSONIC_URL,
-        });
-        subsonicExt.priority = extractors.Subsonic.priority ?? subsonicExt.priority;
+        }, extractors.Subsonic.priority);
     }
 
     if (extractors.Soundgasm.enabled) {
         logger.info("Loading SoundgasmExtractor extractor...");
-        const soundgasmExt = await player.extractors.register(SoundgasmExtractor, extractors.Soundgasm.config);
-        soundgasmExt.priority = extractors.Soundgasm.priority ?? soundgasmExt.priority;
+        await registerLegacy(player, SoundgasmExtractor, extractors.Soundgasm.config, extractors.Soundgasm.priority);
     }
 
     if (extractors.Soundcloud.enabled) {
         logger.info("Loading Soundcloud extractor...");
-        const soundcloudExt = await player.extractors.register(SoundcloudExtractor, extractors.Soundcloud.config);
-        soundcloudExt.priority = extractors.Soundcloud.priority ?? soundcloudExt.priority;
+        await registerLegacy(player, SoundcloudExtractor, extractors.Soundcloud.config, extractors.Soundcloud.priority, shouldMatchBridges(extractors.Soundcloud));
     }
 
     if (extractors.Youtubei.enabled || extractors.Youtubei.config.attemptYoutubeSearchEvenIfDisabled.useScraping) {
         logger.info("Loading YoutubeiExtractor extractor...");
-        try {
-            const ytExt = await player.extractors.register(YoutubeExtractor, {
-                ...getYoutubeExtractorOptions(extractors.Youtubei.config),
-            });
-
-            // const tempYtExt = await player.extractors.register(YoutubeiExtractor, {
-            //    ...getYoutubeExtractorOptions(extractors.Youtubei.config),
-            // });
-            //
-            // const secondYtExt = await player.extractors.register(YoutubeSabrExtractor, {
-            //    ...getYoutubeExtractorOptions(extractors.Youtubei.config),
-            //    logSabrEvents: extractors.Youtubei.config.logSabrEvents,
-            // });
-            // secondYtExt.priority = extractors.Youtubei.priority ? extractors.Youtubei.priority : secondYtExt.priority;
-            //
-            // const originalYtStreamMethod = tempYtExt.stream.bind(tempYtExt);
-            //
-            // await player.extractors.unregister(YoutubeiExtractor.identifier);
-            //
-            // let ytExt = null;
-            // try {
-            //    ytExt = await player.extractors.register(YoutubeiExtractor, {
-            //        ...getYoutubeExtractorOptions(extractors.Youtubei.config),
-            //        createStream: async (track, ext) => {
-            //            if (extractors.Youtubei.config.useYTDL) {
-            //                try {
-            //                    return await originalYtStreamMethod(track, ext);
-            //                } catch (e) {
-            //                    if (extractors.Youtubei.config.useServerAbrStreamFallback) {
-            //                        logger.warn("YTDL fallback failed, trying server ABR stream...");
-            //                        return await createSabrStream(track.identifier, process.env.YOUTUBE_COOKIE, false);
-            //                    }
-            //                    throw e;
-            //                }
-            //            }
-            //            return null;
-            //        },
-            //    });
-            // } catch (e) {
-            //    logger.error("Failed to register YoutubeiExtractor:", e);
-            // }
-
-            ytExt.priority = extractors.Youtubei.priority ? extractors.Youtubei.priority - 1 : ytExt.priority;
-        } catch (e) {
-            logger.error("Failed to register YoutubeiExtractor:", e);
-        }
+        // One below the configured priority, as before (see the Soundcloud priority comment in config.jsonc)
+        const priority = extractors.Youtubei.priority ? extractors.Youtubei.priority - 1 : undefined;
+        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, shouldMatchBridges(extractors.Youtubei));
     }
 
     if (extractors.Deezer.enabled) {
         logger.info("Loading Deezer extractor...");
-        const deezerExt = await player.extractors.register(DeezerExtractor, getDeezerExtractorOptions(extractors.Deezer.config));
-        deezerExt.priority = extractors.Deezer.priority ?? deezerExt.priority;
+        await registerLegacy(player, DeezerExtractor, getDeezerExtractorOptions(extractors.Deezer.config), extractors.Deezer.priority, shouldMatchBridges(extractors.Deezer));
     }
 
     if (extractors.Spotify.enabled) {
         logger.info("Loading SpotifyExtractor extractor...");
-        const spotifyExt = await player.extractors.register(SpotifyExtractor, getSpotifyExtractorOptions(extractors.Spotify.config));
-        spotifyExt.priority = extractors.Spotify.priority ?? spotifyExt.priority;
+        await registerLegacy(player, SpotifyExtractor, getSpotifyExtractorOptions(extractors.Spotify.config), extractors.Spotify.priority);
     }
 
     if (extractors.AppleMusic.enabled) {
         logger.info("Loading AppleMusicExtractor extractor...");
-        const appleMusicExt = await player.extractors.register(AppleMusicExtractor, extractors.AppleMusic.config);
-        appleMusicExt.priority = extractors.AppleMusic.priority ?? appleMusicExt.priority;
+        await registerLegacy(player, AppleMusicExtractor, extractors.AppleMusic.config, extractors.AppleMusic.priority);
     }
 
     if (extractors.TTS.enabled) {
         logger.info("Loading TTSExtractor extractor...");
-        const ttsExt = await player.extractors.register(TTSExtractor, extractors.TTS.config);
-        ttsExt.priority = extractors.TTS.priority ?? ttsExt.priority;
-    }
-
-    if (extractors.Attachment.enabled) {
-        logger.info("Loading Attachment extractor...");
-        const attachmentExt = await player.extractors.register(AttachmentExtractor, extractors.Attachment.config);
-        attachmentExt.protocols = ["file"];
-        attachmentExt.priority = extractors.Attachment.priority ?? attachmentExt.priority;
+        await registerLegacy(player, TTSExtractor, extractors.TTS.config, extractors.TTS.priority);
     }
 }
 
@@ -415,8 +235,25 @@ async function reload(player) {
 }
 
 /**
+ * Builds the Player's crossfade option from config.discordPlayer.crossfade.
+ * Values left out (or null) use the Remedia node defaults (5000 ms overlap, 30000 ms preparation, equalPower).
+ *
+ * @param {object} [crossfadeConfig]
+ * @returns {import("discord-player").CrossfadeOptions}
+ */
+function getCrossfadeOptions(crossfadeConfig) {
+    if (!crossfadeConfig?.enabled) return false;
+
+    const options = { enabled: true };
+    if (typeof crossfadeConfig.durationMs === "number") options.durationMs = crossfadeConfig.durationMs;
+    if (typeof crossfadeConfig.prepareBeforeMs === "number") options.prepareBeforeMs = crossfadeConfig.prepareBeforeMs;
+    if (crossfadeConfig.curve) options.curve = crossfadeConfig.curve;
+    return options;
+}
+
+/**
  * Gets the Youtube extractor options
- * 
+ *
  * @param {object} playerconfig 
  * @returns 
  */

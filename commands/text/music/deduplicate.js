@@ -1,5 +1,5 @@
 import embedGenerator from "#utils/helpers/embedGenerator.js";
-import { QueryType, useMainPlayer, useQueue, QueryResolver } from "discord-player";
+import { useMainPlayer, useQueue } from "discord-player";
 
 export default {
     name: "deduplicate",
@@ -27,7 +27,7 @@ export default {
         const trackUrls = new Set();
         let removedCount = 0;
 
-        for (const track of queue.tracks.data) {
+        for (const track of queue.tracks.store) {
             if (!trackUrls.has(track.url)) {
                 uniqueTracks.push(track);
                 trackUrls.add(track.url);

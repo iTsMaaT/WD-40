@@ -1,6 +1,6 @@
 import { EmbedBuilder } from "discord.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
-import { useQueue, useTimeline, useMainPlayer } from "discord-player";
+import { useQueue, useMainPlayer } from "discord-player";
 import { getPauseMode } from "#root/utils/helpers/player/playerHelpers.js";
 
 export default {
@@ -20,14 +20,13 @@ export default {
      */
     async execute(logger, client, message, args, flags) {
         const queue = useQueue();
-        const timeline = useTimeline();
 
         if (!queue || !queue.currentTrack) return await message.reply({ embeds: [embedGenerator.error("There is nothing in the queue right now.")] });
 
-        timeline.paused ? timeline.resume() : timeline.pause();
+        await queue.node.setPaused(!queue.node.isPaused());
 
         const embed = embedGenerator.info({
-            title: getPauseMode(timeline),
+            title: getPauseMode(queue),
         }).withAuthor(message.author);
 
         await message.reply({ embeds: [embed] });

@@ -98,18 +98,23 @@ export async function fetchGlobalStats(client) {
         let queues = 0;
         let tracks = 0;
         let listeners = 0;
-        const stats = c.player?.generateStatistics?.();
-        for (const queue of stats?.queues ?? []) {
+        let voiceConnections = 0;
+        // discord-player v8: no generateStatistics(), and voice goes through Remedia instead of discord.js voice adapters
+        for (const queue of c.player?.nodes?.cache?.values() ?? []) {
             queues++;
-            tracks += queue.status.playing ? queue.tracksCount + 1 : queue.tracksCount;
-            listeners += queue.listeners;
+            tracks += queue.size + (queue.node.isPlaying() ? 1 : 0);
+            const session = queue.node.getSession(false);
+            if (!session) continue;
+            voiceConnections++;
+            const channel = c.channels.cache.get(session.channelId);
+            listeners += channel?.members ? channel.members.filter((member) => !member.user.bot).size : 0;
         }
         return {
             ids: c.shard?.ids ?? [0],
             guilds: c.guilds.cache.size,
             users: c.guilds.cache.reduce((acc, guild) => acc + guild.memberCount, 0),
             channels: c.channels.cache.size,
-            voiceConnections: c.voice.adapters.size,
+            voiceConnections,
             ping: c.ws.ping,
             queues,
             tracks,

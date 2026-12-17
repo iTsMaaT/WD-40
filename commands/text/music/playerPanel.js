@@ -1,3 +1,4 @@
+import { getEventLoopLag } from "#root/utils/helpers/player/playerHelpers.js";
 import {
     ActionRowBuilder,
     ButtonBuilder,
@@ -6,8 +7,8 @@ import {
     StringSelectMenuBuilder,
 } from "discord.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
-import { useQueue, useTimeline, useHistory, QueueRepeatMode } from "discord-player";
-import { getLoopMode, getPauseMode } from "#root/utils/helpers/player/playerHelpers.js";
+import { useQueue, useHistory, QueueRepeatMode } from "discord-player";
+import { getLoopMode, getPauseMode, getTrackSourceId, formatTrackAuthors } from "#root/utils/helpers/player/playerHelpers.js";
 import { findBestMatch, algorithms } from "#utils/algorithms/findBestMatch.js";
 
 export default {
@@ -29,7 +30,6 @@ export default {
      */
     async execute(logger, client, message, args, flags) {
         const queue = useQueue();
-        const timeline = useTimeline();
         const history = useHistory();
 
         if (!queue || !queue.currentTrack)
@@ -45,13 +45,13 @@ export default {
                 `Requested by: ${track.requestedBy?.displayName || "N/A"}`,
             thumbnail: { url: track.thumbnail },
             fields: [
-                { name: "Author", value: track.author },
-                { name: "Progress", value: timeline.timestamp?.progress ? `${timeline.timestamp.progress}%` : "0%" },
+                { name: "Author", value: formatTrackAuthors(track) },
+                { name: "Progress", value: queue.node.getTimestamp()?.progress ? `${queue.node.getTimestamp().progress}%` : "0%" },
                 { name: "Loop mode", value: getLoopMode(queue), inline: true },
                 { name: "Play mode", value: getPauseMode(queue), inline: true },
-                { name: "Extractor", value: `\`${track.extractor?.identifier || "N/A"}\`` },
+                { name: "Extractor", value: `\`${getTrackSourceId(track)}\`` },
             ],
-            footer: { text: `Event Loop Lag: ${queue.player.eventLoopLag.toFixed(0)}ms` },
+            footer: { text: `Event Loop Lag: ${getEventLoopLag().toFixed(0)}ms` },
         }).withAuthor(track.requestedBy || message.author);
 
         const loopButton = new ButtonBuilder()
@@ -64,11 +64,11 @@ export default {
             .setCustomId("back")
             .setLabel("⏮")
             .setStyle(ButtonStyle.Success)
-            .setDisabled(!history || !history.tracks.data.length);
+            .setDisabled(!history || !history.tracks.store.length);
 
         const playPauseButton = new ButtonBuilder()
             .setCustomId("playPause")
-            .setLabel(timeline.paused ? "▶️" : "⏸️")
+            .setLabel(queue.node.isPaused() ? "▶️" : "⏸️")
             .setStyle(ButtonStyle.Primary)
             .setDisabled(!queue.currentTrack);
 
@@ -76,13 +76,13 @@ export default {
             .setCustomId("next")
             .setLabel("⏭")
             .setStyle(ButtonStyle.Success)
-            .setDisabled(!queue || !queue.tracks.data.length);
+            .setDisabled(!queue || !queue.tracks.store.length);
 
         const stopButton = new ButtonBuilder()
             .setCustomId("stop")
             .setLabel("⏹")
             .setStyle(ButtonStyle.Danger)
-            .setDisabled(!queue || !queue.tracks.data.length);
+            .setDisabled(!queue || !queue.tracks.store.length);
 
         const shuffleButton = new ButtonBuilder()
             .setCustomId("shuffle")
@@ -95,9 +95,9 @@ export default {
             .setPlaceholder("Select a track to jump to")
             .addOptions(
                 // eslint-disable-next-line no-shadow
-                queue.tracks.data.slice(0, 20).map((track, index) => ({
+                queue.tracks.store.slice(0, 20).map((track, index) => ({
                     label: track.title.substring(0, 100),
-                    description: track.author.substring(0, 100),
+                    description: formatTrackAuthors(track).substring(0, 100),
                     value: track.title.substring(0, 100),
                 })),
             );
@@ -124,20 +124,20 @@ export default {
                         await history.previous();
                         break;
                     case "playPause":
-                        timeline.paused ? timeline.resume() : timeline.pause();
+                        await queue.node.setPaused(!queue.node.isPaused());
                         break;
                     case "next":
-                        queue.node.skip();
+                        await queue.node.skip();
                         break;
                     case "stop":
-                        queue.delete();
+                        await queue.delete();
                         break;
                     case "shuffle":
                         queue.tracks.shuffle();
                         break;
                     case "selectTrack":
                         // eslint-disable-next-line no-shadow
-                        queue.node.skipTo(queue.tracks.map(track => track.title).indexOf(interaction.values[0]));
+                        await queue.node.skipTo(queue.tracks.map(track => track.title).indexOf(interaction.values[0]));
                         break;
                 }
             } catch (error) {
@@ -154,21 +154,21 @@ export default {
                     `Requested by: ${updatedTrack.requestedBy?.displayName || "N/A"}`,
                 thumbnail: { url: updatedTrack.thumbnail },
                 fields: [
-                    { name: "Author", value: updatedTrack.author },
-                    { name: "Progress", value: timeline.timestamp?.progress ? `${timeline.timestamp.progress}%` : "0%" },
+                    { name: "Author", value: formatTrackAuthors(updatedTrack) },
+                    { name: "Progress", value: queue.node.getTimestamp()?.progress ? `${queue.node.getTimestamp().progress}%` : "0%" },
                     { name: "Loop mode", value: getLoopMode(queue), inline: true },
-                    { name: "Play mode", value: getPauseMode(timeline), inline: true },
-                    { name: "Extractor", value: `\`${updatedTrack.extractor?.identifier || "N/A"}\`` },
+                    { name: "Play mode", value: getPauseMode(queue), inline: true },
+                    { name: "Extractor", value: `\`${getTrackSourceId(updatedTrack)}\`` },
                 ],
-                footer: { text: `Event Loop Lag: ${queue.player.eventLoopLag.toFixed(0)}ms` },
+                footer: { text: `Event Loop Lag: ${getEventLoopLag().toFixed(0)}ms` },
             }).withAuthor(updatedTrack.requestedBy || message.author);
 
             loopButton.setDisabled(!queue.currentTrack);
-            backButton.setDisabled(!history || !history.tracks.data.length);
+            backButton.setDisabled(!history || !history.tracks.store.length);
             playPauseButton.setDisabled(!queue.currentTrack);
-            playPauseButton.setLabel(timeline.paused ? "▶️" : "⏸️");
-            nextButton.setDisabled(!queue || !queue.tracks.data.length);
-            stopButton.setDisabled(!queue || !queue.tracks.data.length);
+            playPauseButton.setLabel(queue.node.isPaused() ? "▶️" : "⏸️");
+            nextButton.setDisabled(!queue || !queue.tracks.store.length);
+            stopButton.setDisabled(!queue || !queue.tracks.store.length);
             shuffleButton.setDisabled(!queue || !queue.tracks.size < 2);
 
             await interaction.update({ embeds: [updatedEmbed], components: [row, row2] });
@@ -183,16 +183,16 @@ export default {
                     `Requested by: ${updatedTrack.requestedBy?.displayName || "N/A"}`,
                 thumbnail: { url: updatedTrack.thumbnail },
                 fields: [
-                    { name: "Author", value: updatedTrack.author },
-                    { name: "Progress", value: timeline.timestamp?.progress ? `${timeline.timestamp.progress}%` : "0%" },
+                    { name: "Author", value: formatTrackAuthors(updatedTrack) },
+                    { name: "Progress", value: queue.node.getTimestamp()?.progress ? `${queue.node.getTimestamp().progress}%` : "0%" },
                     { name: "Loop mode", value: getLoopMode(queue), inline: true },
-                    { name: "Play mode", value: getPauseMode(timeline), inline: true },
-                    { name: "Extractor", value: `\`${updatedTrack.extractor?.identifier || "N/A"}\`` },
+                    { name: "Play mode", value: getPauseMode(queue), inline: true },
+                    { name: "Extractor", value: `\`${getTrackSourceId(updatedTrack)}\`` },
                 ],
-                footer: { text: `Event Loop Lag: ${queue.player.eventLoopLag.toFixed(0)}ms` },
+                footer: { text: `Event Loop Lag: ${getEventLoopLag().toFixed(0)}ms` },
             }).withAuthor(updatedTrack.requestedBy || message.author);
 
-            playPauseButton.setLabel(timeline.paused ? "▶️" : "⏸️");
+            playPauseButton.setLabel(queue.node.isPaused() ? "▶️" : "⏸️");
             row.components.forEach((component) => component.setDisabled(true));
             await sentMessage.edit({ embeds: [updatedEmbed], components: [row] });
         });

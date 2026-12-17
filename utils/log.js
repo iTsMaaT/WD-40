@@ -4,7 +4,7 @@ import { colorText, foregroundColor, backgroundColor, textStyle } from "./functi
 import * as Sentry from "@sentry/node";
 import databaseManager from "#root/utils/db/databaseManager.js";
 import util from "util";
-import { count as sqlCount, eq } from "drizzle-orm";
+import { count as sqlCount, eq, sql } from "drizzle-orm";
 import getExactDate from "#functions/getExactDate.js";
 
 class Logger {
@@ -197,8 +197,27 @@ class Logger {
     command(message, ...args) {
         this.logCounts.command++;
         this.writeLogToFile(message, this.types.command, ...args);
+        this.incrementExecutedCommands();
         if (process.env.SERVER == "prod" && process.env.SENTRY_DSN)
             Sentry.logger.info(message);
+    }
+
+    /**
+     * Bumps the all-time executed command total (Counters table, seeded from the Logs table by its migration),
+     * so reading it never has to scan the Logs table
+     */
+    async incrementExecutedCommands() {
+        if (!databaseManager.dbExists()) return;
+        const counters = repositories.counters.default;
+        try {
+            await databaseManager.drizzle
+                .update(counters)
+                .set({ value: sql`${counters.value} + 1` })
+                .where(eq(counters.name, "executedCommands"));
+        } catch (ex) {
+            console.logger(`\x1b[31m[${getExactDate()} - SEVERE] Unable to update executed command counter\x1b[0m`);
+            console.logger(ex);
+        }
     }
 
     async getAllTimeLogCount(type) {

@@ -61,7 +61,7 @@ const addMessageToBuffer = (channel, message) => {
  */
 const handleMessageCreate = async (channel, message) => {
     const queue = useQueue(channel.guild.id);
-    if (!queue || !queue.currentTrack?.raw?.live) {
+    if (!queue || !(queue.currentTrack?.live || queue.currentTrack?.raw?.live)) {
         channel.send({ embeds: [embedGenerator.warning("Live chat got disabled automatically")] });
         await disableLiveChat(channel);
         return;

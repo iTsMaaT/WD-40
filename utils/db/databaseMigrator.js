@@ -26,7 +26,12 @@ async function migrateMysql(db) {
     const [countMigrationTable] = await db.query("SELECT COUNT(TABLE_NAME) AS `count` FROM information_schema.TABLES WHERE TABLE_NAME = 'Migrations';");
     if (countMigrationTable[0].count == 0) 
         await db.query("CREATE TABLE `Migrations` (`Name` VARCHAR(255) NOT NULL, `Ran` BIGINT NOT NULL) ENGINE = InnoDB COLLATE = utf8mb4_unicode_ci;");
-    
+
+    // Older databases have `Ran` as INT, which can't hold a Date.now() timestamp
+    const [[ranColumn]] = await db.query("SELECT DATA_TYPE AS `type` FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Migrations' AND COLUMN_NAME = 'Ran';");
+    if (ranColumn && ranColumn.type.toLowerCase() !== "bigint")
+        await db.query("ALTER TABLE `Migrations` MODIFY `Ran` BIGINT NOT NULL;");
+
 
     const files = fs.readdirSync(import.meta.dirname + "/../../migrations/mysql");
     const migrationWasRan = await db.prepare("SELECT `Ran` FROM `Migrations` WHERE `Name` = ? LIMIT 1;");
@@ -41,7 +46,7 @@ async function migrateMysql(db) {
                 if (q == "") continue;
                 await db.query(q);
             }
-            addMigration.execute([f, Date.now()]);
+            await addMigration.execute([f, Date.now()]);
         }
     }
 

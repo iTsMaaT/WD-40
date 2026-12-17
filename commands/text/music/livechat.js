@@ -25,7 +25,7 @@ export default {
 
         const currentTrack = queue.currentTrack;
 
-        if (!currentTrack.raw.live) return await message.reply({ embeds: [embedGenerator.error("The current track is not a live stream.")] });
+        if (!currentTrack.live && !currentTrack.raw?.live) return await message.reply({ embeds: [embedGenerator.error("The current track is not a live stream.")] });
         
         let livechatEnabled;
         try { 

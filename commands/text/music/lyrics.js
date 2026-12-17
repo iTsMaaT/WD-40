@@ -1,7 +1,6 @@
 import { useQueue, useMainPlayer } from "discord-player";
-import { lyricsExtractor } from "@discord-player/extractor";
-import { EmbedBuilder } from "discord.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
+import { formatTrackAuthors } from "#root/utils/helpers/player/playerHelpers.js";
 
 export default {
     name: "lyrics",
@@ -24,20 +23,20 @@ export default {
 
         if (!queue || !queue.tracks || !queue.currentTrack) return await message.reply({ embeds: [embedGenerator.error("There is nothing in the queue / currently playing.")] });
 
-        const results = await player.lyrics.search({ q: queue.currentTrack.title });
-        if (!results) return await message.reply({ embeds: [embedGenerator.error("Couldn't find lyrics.")] });
-        const lyrics = results[0];
-        const plainLyrics = lyrics?.plainLyrics;
+        // v8 searches the lyrics providers (LRCLIB) with the track itself and returns { plain, synced, metadata }
+        const results = await player.lyrics.search(queue.currentTrack, { guildId: message.guild.id }).catch(() => []);
+        const lyrics = results.find(result => result.plain.available);
+        const plainLyrics = lyrics?.plain.text;
 
         if (!plainLyrics) return await message.reply({ embeds: [embedGenerator.error("Couldn't find lyrics.")] });
 
         const trimmedLyrics = plainLyrics.substring(0, 1997);
 
         const embed = embedGenerator.info({
-            title: lyrics.name,
+            title: lyrics.metadata?.trackName ?? lyrics.metadata?.name ?? queue.currentTrack.title,
             description: trimmedLyrics.length === 1997 ? `${trimmedLyrics}...` : trimmedLyrics,
-        }).setAuthor({ 
-            name: lyrics.artistName,
+        }).setAuthor({
+            name: lyrics.metadata?.artistName ?? formatTrackAuthors(queue.currentTrack),
         });
 
         await message.reply({ embeds: [embed] });

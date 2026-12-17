@@ -1,4 +1,4 @@
-import { QueryType, useQueue } from "discord-player";
+import { useQueue } from "discord-player";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 
 export default {
@@ -40,7 +40,7 @@ export default {
         const sentMessage = await message.reply({ embeds: [embedGenerator.info({ description: `Seeking to ${seekTime} seconds...` })] });
 
         try {
-            await queue.node.seek(seekTime * 1000);
+            await seekTrack(queue, seekTime * 1000);
             await sentMessage.edit({ embeds: [embedGenerator.success(`Seeked to ${seekTime} seconds in the current track.`)] });
         } catch (err) {
             logger?.error?.(err);
@@ -48,3 +48,52 @@ export default {
         }
     },
 };
+/**
+ * Seeks in the current track. Streams that can only be read once (Deezer, TTS, ...) can only seek forward,
+ * so a refused backwards seek restarts the same track and seeks forward from its start instead.
+ *
+ * @param {import("discord-player").GuildQueue} queue
+ * @param {number} positionMs
+ * @returns {Promise<void>}
+ */
+async function seekTrack(queue, positionMs) {
+    try {
+        return await queue.node.seek(positionMs);
+    } catch (error) {
+        const currentMs = queue.node.getTimestamp()?.current?.value ?? 0;
+        if (positionMs >= currentMs || !/backwards/i.test(error?.message ?? "")) throw error;
+    }
+
+    const track = queue.currentTrack;
+    const started = waitForTrackStart(queue, track, 30000);
+    queue.insertTrack(track, 0);
+    await queue.node.skip();
+    await started;
+    if (positionMs > 0) await queue.node.seek(positionMs);
+}
+
+/**
+ * @param {import("discord-player").GuildQueue} queue
+ * @param {import("discord-player").Track} track
+ * @param {number} timeoutMs
+ * @returns {Promise<void>} Resolves when the track starts playing in the queue
+ */
+function waitForTrackStart(queue, track, timeoutMs) {
+    const events = queue.player.events;
+    return new Promise((resolve, reject) => {
+        const onStart = (startedQueue, startedTrack) => {
+            if (startedQueue !== queue || startedTrack?.id !== track.id) return;
+            cleanup();
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error("The track didn't restart in time."));
+        }, timeoutMs);
+        const cleanup = () => {
+            clearTimeout(timer);
+            events.off("playerStart", onStart);
+        };
+        events.on("playerStart", onStart);
+    });
+}

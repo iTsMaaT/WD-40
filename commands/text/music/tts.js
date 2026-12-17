@@ -1,10 +1,8 @@
 import { PermissionsBitField } from "discord.js";
-import { Readable } from "stream";
-import { useQueue, useMainPlayer, QueryType, Track } from "discord-player";
-import { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus } from "discord-voip";
+import { useQueue, useMainPlayer } from "discord-player";
+import { buildQueueOptions, playTracks } from "#root/utils/helpers/player/playerHelpers.js";
 import config from "#utils/config/configUtils.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
-import { probeStream } from "mediaplex";
 
 export default {
     name: "tts",
@@ -42,24 +40,20 @@ export default {
         
         const res = await player.search(`tts:${text}`);
 
+        if (res.isEmpty()) return await sent.edit({ embeds: [embedGenerator.error("Couldn't generate the TTS.")] });
+
         const queue = useQueue();
         if (queue && queue.currentTrack) {
             queue.prepend(res.tracks[0], 0);
-            queue.node.skip();
+            await queue.node.skip();
         } else {
-            await player.play(message.member.voice.channel.id, res, {
-                nodeOptions: {
-                    verifyFallbackStream: true,
-                    metadata: {
-                        channel: message.channel,
-                        client: message.guild.members.me,
-                        requestedBy: message.user,
-                        guild: message.guild,
-                        probableBridgeSource: "TTS",
-                    },
-                    ...playerConfig.globalPlayerNodeOptions,
-                },
-            });
+            await playTracks(player, message.member.voice.channel, res.tracks[0], buildQueueOptions({
+                channel: message.channel,
+                client: message.guild.members.me,
+                requestedBy: message.author,
+                guild: message.guild,
+                probableBridgeSource: "TTS",
+            }, playerConfig.globalPlayerNodeOptions));
         }
         return await sent.edit({ embeds: [embedGenerator.info("TTS started!")] });
     },

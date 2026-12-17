@@ -13,6 +13,9 @@ import pruneCooldowns from "#functions/pruneCooldowns.js";
 import dbManager from "#root/utils/db/databaseManager.js";
 import { getPermissionArrayNames } from "#functions/discordFunctions.js";
 
+// Discord markup at the start of a message: user/role mentions, channels, custom emojis, timestamps, slash command mentions, guild navigation
+const DISCORD_TOKEN_START = /^<(?:@[!&]?\d+|#\d+|a?:\w+:\d+|t:-?\d+(?::[tTdDfFR])?|\/[\w -]+:\d+|id:\w+)>/;
+
 export default {
     name: Events.MessageCreate,
     once: false,
@@ -99,6 +102,9 @@ Step 5 - Send the downloaded media to your favorite social media!
 
             const prefix = GuildManager.GetPrefix(message.guild.id);
             if (!message.content.startsWith(prefix) && !message.content.startsWith(`<@${client.user.id}>`)) return;
+            // A message starting with Discord mention/emoji syntax (<@user>, <@&role>, <#channel>, <:emoji:id>, <t:time>, </cmd:id>)
+            // is not a command, even when the prefix is "<" (only mentioning the bot itself is a way to run commands)
+            if (!message.content.startsWith(`<@${client.user.id}>`) && DISCORD_TOKEN_START.test(message.content)) return;
 
             let args, commandName;
             if (!message.content.startsWith(`<@${client.user.id}> `)) {

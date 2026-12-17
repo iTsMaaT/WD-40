@@ -9,7 +9,9 @@ import packageJson from "#root/package.json" with { type: "json" };
  * @returns {string} The formatted date string.
  */
 const formatDate = (dateString) => {
-    const options = { year: "numeric", month: "long", day: "numeric" };
+    // "YYYY-MM-DD" is parsed as midnight UTC, so it has to be formatted in UTC too: in a timezone behind UTC
+    // the local date would be the day before
+    const options = { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" };
     return new Date(dateString).toLocaleDateString(undefined, options);
 };
 

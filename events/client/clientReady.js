@@ -24,19 +24,21 @@ export default {
         const primary = isPrimaryShard(client);
 
         if (primary) {
-            console.log(player.scanDeps());
+            // v8 has no scanDeps(): audio runs in the embedded Remedia engine (bundled FFmpeg + libopus)
+            console.log(`discord-player ${player.version} (Remedia embedded audio engine)`);
             console.log("Extractors ordered by priority:");
 
             // Sort extractors by priority in descending order
             const sortedExtractors = [...player.extractors.store.values()].sort((a, b) => b.priority - a.priority);
 
             // Calculate lengths for alignment
-            const maxNameLength = Math.max(...sortedExtractors.map(e => e.constructor.name.replace(/^_/, "").length));
+            const maxNameLength = Math.max(...sortedExtractors.map(e => e.identifier.length));
             const maxPriorityLength = Math.max(...sortedExtractors.map(e => e.priority.toString().length));
 
             // Log the extractors with aligned formatting
             for (const extractor of sortedExtractors) {
-                const name = extractor.constructor.name.replace(/^_/, ""); // Remove leading underscore
+                // Extractors are registered as wrapper subclasses (see registerExtractors.js), so use the identifier
+                const name = extractor.identifier;
 
                 console.logger(`- ${name.padEnd(maxNameLength)} (${extractor.priority.toString().padStart(maxPriorityLength)})`);
             }
