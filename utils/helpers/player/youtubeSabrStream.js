@@ -46,9 +46,10 @@ async function makePlayerRequest(innertube, videoId, reloadPlaybackContext) {
  * Streams a video's audio over SABR.
  * @param {import("youtubei.js").Innertube} innertube
  * @param {string} videoId
+ * @param {{ fetch?: typeof fetch }} [options] fetch: what the media requests are made with (the default fetch otherwise)
  * @returns {Promise<Readable>}
  */
-async function createSabrStream(innertube, videoId) {
+async function createSabrStream(innertube, videoId, { fetch: fetchFunction } = {}) {
     // As simple-ytdl-core does: the stream's token is bound to the video ID (a session bound one gets
     // "attestation pending"), and one bound to the session is created too
     const botguard = await BotGuardSimplified.create(innertube);
@@ -64,6 +65,7 @@ async function createSabrStream(innertube, videoId) {
     const formats = playerResponse.streaming_data?.adaptive_formats.map(buildSabrFormat).filter((format) => format.isOriginal ?? true) || [];
 
     const sabrStream = new SabrStream({
+        fetchFunction,
         formats,
         serverAbrStreamingUrl,
         videoPlaybackUstreamerConfig,
