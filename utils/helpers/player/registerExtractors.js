@@ -13,6 +13,7 @@ import { startInterceptor } from "#utils/helpers/player/interceptor.js";
 import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
 import { traceStream } from "#utils/helpers/player/streamTrace.js";
 import { prefetchStream } from "#utils/helpers/player/prefetchStream.js";
+import { withCheckedSabr } from "#utils/helpers/player/youtubeSabrStream.js";
 import { Readable } from "node:stream";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
 import config from "#utils/config/configUtils.js";
@@ -224,9 +225,11 @@ async function registerExtractors(player) {
         logger.info("Loading YoutubeiExtractor extractor...");
         // One below the configured priority, as before (see the Soundcloud priority comment in config.jsonc)
         const priority = extractors.Youtubei.priority ? extractors.Youtubei.priority - 1 : undefined;
-        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, {
+        // Its SABR streams stop after a minute when YouTube refuses their PO token, instead of falling back, see youtubeSabrStream.js
+        const streamOrder = extractors.Youtubei.config?.streamOrder ?? [];
+        await registerLegacy(player, withCheckedSabr(YoutubeExtractor, streamOrder), getYoutubeExtractorOptions(extractors.Youtubei.config), priority, {
             matchBridges: shouldMatchBridges(extractors.Youtubei),
-            // SABR streams abort when they aren't read for a while, see prefetchStream.js
+            // Downloaded ahead of playback, see prefetchStream.js
             prefetchBytes: (extractors.Youtubei.prefetchMB ?? 64) * 1024 * 1024,
         });
     }
