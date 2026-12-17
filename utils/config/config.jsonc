@@ -96,7 +96,7 @@
 
     "discordPlayer": {
         "dailyReregister": false,
-        "logPlayerEvents": false,
+        "logPlayerEvents": true,
         "logQueueEvents": false,
         // Maximum simultaneous voice sessions per shard (the embedded Remedia audio engine refuses more, default 64)
         "maxVoiceSessionsPerShard": 64,
