@@ -3,6 +3,7 @@ import embedGenerator from "#utils/helpers/embedGenerator.js";
 import { useQueue } from "discord-player";
 import config from "#utils/config/configUtils.js";
 import { prettyString } from "#functions/formattingFunctions.js";
+import { getFilterManager } from "#utils/helpers/player/filterManager.js";
 
 // Discord allows at most 25 options in a select menu (2 are used by Clear and List)
 const MAX_FILTER_OPTIONS = 23;
@@ -31,9 +32,10 @@ export default {
         if (!queue || !queue.tracks)
             return await message.reply({ embeds: [embedGenerator.error("There is nothing playing.")] });
 
-        const filterManager = queue.metadata.filterManager;
-        if (!filterManager || typeof queue.metadata.changeFilter !== "function")
-            return await message.reply({ embeds: [embedGenerator.error("Filters are not ready for the current track.")] });
+        if (!queue.currentTrack)
+            return await message.reply({ embeds: [embedGenerator.error("There is nothing playing.")] });
+
+        const filterManager = getFilterManager(queue, ffmpegFilters);
 
         const appliedEmbed = () => {
             const enabled = filterManager.getEnabled();
@@ -57,7 +59,7 @@ export default {
                 description: `${lines.join("\n")}\n\n**Active:** ${
                     active.length > 0 ? active.map(name => prettyString(name, "first", false)).join(", ") : "None"
                 }`,
-                footer: { text: "Filters can take some time before changing" },
+                footer: { text: "Filters apply within a moment, without restarting the track" },
             });
         };
 
@@ -130,11 +132,11 @@ export default {
 
                 try {
                     if (selected.includes("clear")) {
-                        filterManager.clear();
+                        await filterManager.clear();
                         embed = clearEmbed();
                     } else {
                         const filtersToToggle = selected.filter(value => availableFilters.includes(value));
-                        if (filtersToToggle.length > 0) embed = changesEmbed(filterManager.toggleMany(filtersToToggle));
+                        if (filtersToToggle.length > 0) embed = changesEmbed(await filterManager.toggleMany(filtersToToggle));
                         else embed = appliedEmbed();
                     }
                 } catch (error) {
@@ -168,7 +170,7 @@ export default {
         const lowered = requested.map(arg => arg.toLowerCase());
 
         if (lowered.includes("clear")) {
-            filterManager.clear();
+            await filterManager.clear();
             return await message.reply({ embeds: [clearEmbed()] });
         }
 
@@ -186,7 +188,13 @@ export default {
             });
         }
 
-        const result = filterManager.toggleMany(valid);
+        let result;
+        try {
+            result = await filterManager.toggleMany(valid);
+        } catch (error) {
+            logger.error(`[filter] Failed to apply filters: ${error.message}`);
+            return await message.reply({ embeds: [embedGenerator.error(`Failed to apply the filters: ${error.message}`)] });
+        }
         const embed = changesEmbed(result);
 
         if (invalid.length > 0) embed.addFields({ name: "⚠️ Ignored", value: invalid.map(name => `\`${name}\``).join(", ") });

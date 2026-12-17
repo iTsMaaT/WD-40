@@ -23,7 +23,7 @@ export default {
             return message.guild?.me?.voice?.setChannel(null).catch(() => null);
         }
             
-        queue.delete();
+        await queue.delete();
 
         message.reply({ embeds: [embedGenerator.info({ title: "Stopped!" }).withAuthor(message.author)] });
     },

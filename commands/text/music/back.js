@@ -24,7 +24,7 @@ export default {
         
 
         const history = useHistory();
-        if (!history || !history.tracks.length) 
+        if (!history || history.tracks.isEmpty()) 
             return await message.reply({ embeds: [embedGenerator.error("There is no history to go back to.")] });
         
 
@@ -44,7 +44,7 @@ export default {
                 return await message.channel.send({ embeds: [embedGenerator.error("There is no track currently playing.")] });
             }
 
-            const nextTrack = history.tracks[0];
+            const nextTrack = history.tracks.at(0);
             if (!nextTrack) 
                 return await message.channel.send({ embeds: [embedGenerator.warning("No more songs in the history to play.")] });
             

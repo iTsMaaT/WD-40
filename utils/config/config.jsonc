@@ -98,21 +98,35 @@
         "dailyReregister": false,
         "logPlayerEvents": false,
         "logQueueEvents": false,
-        "skipFFmpeg": true,
-        // Path to FFmpeg binary, null if global
-        "ffmpegPath": null,
+        // Maximum simultaneous voice sessions per shard (the embedded Remedia audio engine refuses more, default 64)
+        "maxVoiceSessionsPerShard": 64,
+        // Crossfade between consecutive tracks (applies to queues created after a change)
+        "crossfade": {
+            "enabled": true,
+            "durationMs": 5000,             // Overlap between the end of a track and the start of the next (1000-30000)
+            "prepareBeforeMs": 30000,       // How early the next track starts loading before the fade (5000-120000)
+            "curve": "equalPower"           // "equalPower" or "adaptive" (loudness-aware)
+        },
+        // When a track can't be streamed from its own source and is searched on another (bridging), check the results
+        // (duration, title, artist) instead of playing the first one. Applies to extractors with canStream and canBridge
+        "bridgeMatching": {
+            "enabled": true,
+            "minScore": 0.6,                // 0-1, below this the next extractor is tried instead of playing a wrong song
+            "candidates": 5                 // Number of search results compared
+        },
         "globalPlayerNodeOptions": {
-            "disableSeeker": false,         // Disable seeking in the player
+            "disableSeeker": false,         // Disable fallback seeking for sources that can't seek natively
             "volume": 50,
             "maxSize": 10000,               // Maximum size of the queue
-            "bufferingTimeout": 15000,      // Timeout for buffering (in ms)
+            "maxHistorySize": 100,          // Maximum number of previous tracks kept for <back (0 = unlimited)
+            "connectTimeoutMs": 15000,      // Timeout for joining the voice channel (in ms)
             "leaveOnStop": true,            // Leave the voice channel when stopped
             "leaveOnStopCooldown": 5000,    // Cooldown before leaving (in ms)
             "leaveOnEnd": true,             // Leave the voice channel when the queue ends
             "leaveOnEndCooldown": 15000,    // Cooldown before leaving (in ms)
             "leaveOnEmpty": true,           // Leave the voice channel when empty
             "leaveOnEmptyCooldown": 300000, // Cooldown before leaving (in ms)
-            "skipOnNoStream": true          // Skip tracks if no stream is available
+            "pauseOnEmpty": false           // Pause when the channel is empty and resume when someone joins (only used if leaveOnEmpty is false)
         },
         // Supported file extensions for the player (in the ./music folder)
         "supportedFileExtensions": ["mp3", "m4a"],
@@ -153,7 +167,9 @@
                 "canStream": true,
                 "canBridge": true,
                 "priority": 9,                                 // Must stay below Youtubei's effective priority (Youtubei.priority - 1) so failed tracks bridge to YouTube first
-                "config": {}
+                "config": {
+                    "streamType": "url"                        // "url" lets the audio engine fetch the MP3 / HLS stream itself ("readable" fails to decode on discord-player v8)
+                }
             },
             "Spotify": {
                 "enabled": true,

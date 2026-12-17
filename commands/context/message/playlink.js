@@ -4,6 +4,7 @@ import { useMainPlayer } from "discord-player";
 import getURLs from "#functions/getURLs.js";
 import config from "#utils/config/configUtils.js";
 import { createPaginatedMessage } from "#utils/helpers/createPaginatedMessage.js";
+import { buildQueueOptions, playTracks, formatTrackAuthors } from "#root/utils/helpers/player/playerHelpers.js";
 
 export default {
     name: "Add / Play Links",
@@ -36,19 +37,14 @@ export default {
             const tracks = [];
             for (const link of queries) {
                 try {
-                    const { track } = await player.play(interaction.member.voice.channel.id, link, {
-                        nodeOptions: {
-                            metadata: {
-                                channel: interaction.channel,
-                                client: interaction.guild.members.me,
-                                requestedBy: interaction.user,
-                                guild: interaction.guild,
-                            },
-                            verifyFallbackStream: true,
-                            ...playerConfig.globalPlayerNodeOptions,
-                        },
+                    const result = await player.search(link, { requestedBy: interaction.user });
+                    if (result.isEmpty()) continue;
+                    const { track } = await playTracks(player, interaction.member.voice.channel, result.tracks[0], buildQueueOptions({
+                        channel: interaction.channel,
+                        client: interaction.guild.members.me,
                         requestedBy: interaction.user,
-                    });
+                        guild: interaction.guild,
+                    }, playerConfig.globalPlayerNodeOptions));
                     tracks.push(track);
                 } catch (e) { /**/ }
             }
@@ -62,7 +58,7 @@ export default {
         
             const fields = tracks.map((track, index) => {
                 return {
-                    name: `[${index.toString().padStart(tracks.length.toString().length, " ")}] - ${track.title} - ${track.author}`,
+                    name: `[${index.toString().padStart(tracks.length.toString().length, " ")}] - ${track.title} - ${formatTrackAuthors(track)}`,
                     value: `requested by : ${track.requestedBy?.displayName ?? "N/A"}`,
                 };
             });

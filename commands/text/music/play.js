@@ -1,17 +1,18 @@
 import { PermissionsBitField } from "discord.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
-import { getLoopMode } from "#root/utils/helpers/player/playerHelpers.js";
-import { QueryType, useMainPlayer, useQueue, QueryResolver } from "discord-player";
-import { AttachmentExtractor } from "@discord-player/extractor";
+import { getLoopMode, buildQueueOptions, playTracks, getTrackSourceId, formatTrackAuthors } from "#root/utils/helpers/player/playerHelpers.js";
+import { useMainPlayer, useQueue } from "discord-player";
+import { DIRECT_MEDIA_PLUGIN_ID } from "#utils/helpers/player/directMediaPlugin.js";
 import { SpotifyExtractor } from "discord-player-spotify";
-import * as discordPlayerYoutubei from "discord-player-youtubei";
-const { YoutubeiExtractor } = discordPlayerYoutubei;
 import config from "#utils/config/configUtils.js";
 import { searchWithPriorities, getProbableBridgeSource } from "#root/utils/helpers/player/playerHelpers.js";
 import fs from "fs";
 import isURL from "#utils/functions/isURL.js";
 import { safeFetch } from "#utils/helpers/safeFetch.js";
 import { simpleFolderSearch } from "simple-folder-search";
+
+// Shown in the footer when it has nothing more important to say (footers can't hold clickable links)
+const RADIO_BOT_AD = "📻 Want any radio station 24/7? Try Global Radio Bot: github.com/iTsMaaT/Global-Radio-Bot";
 
 export default {
     name: "play",
@@ -106,12 +107,9 @@ export default {
             if (isDirectFile) {
                 research = await player.search(string, {
                     requestedBy: message.member,
-                    searchEngine: QueryType.ARBITRARY,
-                    blockExtractors: player.extractors.store
-                        .filter(e => e.identifier !== AttachmentExtractor.identifier)
-                        .map(e => e.identifier),
+                    searchEngine: DIRECT_MEDIA_PLUGIN_ID,
                 });
-                if (!research.hasTracks()) return await sentMessage.edit({ embeds: [embedGenerator.warning("No results found (the link must be a direct audio/video file or stream)")] });
+                if (research.isEmpty()) return await sentMessage.edit({ embeds: [embedGenerator.warning("No results found (the link must be a direct audio/video file or stream)")] });
             } else if (!queryType.canStream && queryType.type !== "playlist") {
                 if (
                     queryType.extractor?.identifier === SpotifyExtractor.identifier 
@@ -122,8 +120,8 @@ export default {
                         requestedBy: message.member,
                         searchEngine: `ext:${SpotifyExtractor.identifier}`,
                     });
-                    if (!research.hasTracks()) return await sentMessage.edit({ embeds: [embedGenerator.warning("No results found")] });
-                    specificSearch = research.tracks[0]?.title ? `${research.tracks[0].title} - ${research.tracks[0].author}` : string;
+                    if (research.isEmpty()) return await sentMessage.edit({ embeds: [embedGenerator.warning("No results found")] });
+                    specificSearch = research.tracks[0]?.title ? `${research.tracks[0].title} - ${formatTrackAuthors(research.tracks[0], "")}` : string;
                 } else {
                     specificSearch = string;
                 }
@@ -133,7 +131,7 @@ export default {
                     searchEngine: "ext:" + searchWithPriorities(playerConfig),
                 });
 
-                if (!research.hasTracks()) {
+                if (research.isEmpty()) {
                     let footerText = "";
                     if (!playerConfig.extractors.Youtubei.enabled && (string.includes("youtube.com") || string.includes("youtu.be"))) { 
                         footerText = playerConfig.extractors.Youtubei.config.attemptYoutubeSearchEvenIfDisabled.usingEmbed
@@ -142,7 +140,7 @@ export default {
                     }
                     return await sentMessage.edit({ embeds: [embedGenerator.warning({
                         description: "No results found",
-                        footer: { text: footerText || undefined },
+                        footer: { text: footerText || RADIO_BOT_AD },
                     })] });
                 }
 
@@ -152,9 +150,9 @@ export default {
                     const files = await simpleFolderSearch(musicPath, playerConfig.supportedFileExtensions, string, { minimumScore: 0.4 });
                     if (files.length) {
                         try {
-                            fileTrack = await player.search("file:" + files[0], { 
+                            fileTrack = await player.search("file:" + files[0], {
                                 requestedBy: message.member,
-                                searchEngine: QueryType.FILE,
+                                searchEngine: DIRECT_MEDIA_PLUGIN_ID,
                             });
                         } catch (error) {
                             console.error("Error logging fileTrack to file:", error);
@@ -178,7 +176,7 @@ export default {
 
                 choicesEmbed.data.fields.push({ name: "0 - Cancel", value: "Cancels the request" });
                 research.tracks.slice(0, 10).forEach((track, index) => {
-                    choicesEmbed.data.fields.push({ name: `${index + 1} - ${track.title}`, value: `By ${track.author}` });
+                    choicesEmbed.data.fields.push({ name: `${index + 1} - ${track.title}`, value: `By ${formatTrackAuthors(track)}` });
                 });
 
                 if (research.tracks.length != 1) {
@@ -197,11 +195,11 @@ export default {
                 }
             } else {
                 research = await player.search(string, { requestedBy: message.member });
-                if (!research.hasTracks()) {
+                if (research.isEmpty()) {
                     return await sentMessage.edit({ embeds: [embedGenerator.warning({
                         description: "No results found",
                         footer: { 
-                            text: !playerConfig.extractors.Youtubei.enabled && (string.includes("youtube.com") || string.includes("youtu.be")) ? "Youtube has been disabled, for more info, use the help command and go in the support server." : undefined,
+                            text: !playerConfig.extractors.Youtubei.enabled && (string.includes("youtube.com") || string.includes("youtu.be")) ? "Youtube has been disabled, for more info, use the help command and go in the support server." : RADIO_BOT_AD,
                         },
                     })] });
                 }
@@ -226,41 +224,36 @@ export default {
                 finalTrack = research.tracks[choice ?? 0];
                 finalSearchResult = research;
             } else {
-                const playResult = await player.play(
-                    message.member.voice.channel.id,
-                    choice !== null ? research.tracks[choice] : research,
-                    {
-                        nodeOptions: {
-                            metadata: {
-                                channel: message.channel,
-                                client: message.guild.members.me,
-                                requestedBy: message.user,
-                                guild: message.guild,
-                                probableBridgeSource: getProbableBridgeSource(playerConfig, queryType.canStream),
-                            },
-                            verifyFallbackStream: false,
-                            ...playerConfig.globalPlayerNodeOptions,
-                            enableStreamInterceptor: playerConfig.downloadStreams,
-                        },
-                    },
+                const playResult = await playTracks(
+                    player,
+                    message.member.voice.channel,
+                    choice !== null ? research.tracks[choice] : research.tracks,
+                    buildQueueOptions({
+                        channel: message.channel,
+                        client: message.guild.members.me,
+                        requestedBy: message.author,
+                        guild: message.guild,
+                        probableBridgeSource: getProbableBridgeSource(playerConfig, queryType.canStream),
+                    }, playerConfig.globalPlayerNodeOptions),
                 );
                 finalTrack = playResult.track;
-                finalSearchResult = playResult.searchResult;
+                finalSearchResult = research;
             }
 
             logger.music(`Playing [${finalTrack.title}] in [${message.member.voice.channel.name}]`);
 
             const embed = embedGenerator.info({
-                title: `${finalSearchResult.hasPlaylist() ? "Playlist" : "Track"} ${!queue?.currentTrack ? "now playing!" : "enqueued!"}`,
+                title: `${finalSearchResult?.playlist ? "Playlist" : "Track"} ${!queue?.currentTrack ? "now playing!" : "enqueued!"}`,
                 thumbnail: { url: finalTrack.thumbnail },
                 description: isURL(finalTrack.url) ? `[${finalTrack.title}](${finalTrack.url})` : finalTrack.title,
                 fields: [
                     { name: "Pre-shuffled", value: flags["shuffle|s"] ? "Yes" : "No", inline: true },
                     { name: "Force play next", value: flags["playnext|pn"] && queue ? "Yes" : "No", inline: true },
-                    { name: "Extractor", value: `\`${finalTrack.extractor?.identifier || "N/A"}\`` },
+                    { name: "Extractor", value: `\`${getTrackSourceId(finalTrack)}\`` },
                     { name: "Probable bridge source ( [\\▶] = upon fail, falls back to...)", value: getProbableBridgeSource(playerConfig, queryType.canStream) },
                 ],
-                footer: { text: `Loop mode: ${getLoopMode(queue)}` },
+                // Loop mode only matters when it's on
+                footer: { text: queue?.repeatMode ? `Loop mode: ${getLoopMode(queue)}` : RADIO_BOT_AD },
             }).withAuthor(message.author);
 
             if (finalSearchResult?.playlist) 
@@ -303,7 +296,7 @@ async function awareQueryResolver(query, player, playerConfig) {
 
     for (const extractor of sortedExtractors) {
         try {
-            if (await extractor.validate(query, QueryResolver.resolve(query).type)) {
+            if (await extractor.validate(query, isURL(query) ? "arbitrary" : "auto")) {
                 result.extractor = extractor;
                 const configEntry = extractorConfig.find(
                     ext => extractor.identifier.toLowerCase().includes(ext[0].toLowerCase()),

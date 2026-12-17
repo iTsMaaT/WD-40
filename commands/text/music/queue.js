@@ -1,6 +1,7 @@
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import { useQueue, useMainPlayer, useHistory } from "discord-player";
 import formatDuration from "#utils/functions/formatDuration.js";
+import { formatTrackAuthors } from "#root/utils/helpers/player/playerHelpers.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
 import { findBestMatch, algorithms } from "#utils/algorithms/findBestMatch.js";
 
@@ -29,9 +30,9 @@ export default {
         const queue = useQueue();
         const history = useHistory();
 
-        if (!queue || !queue.tracks || !queue.currentTrack || queue.tracks.data.length === 0) return await message.reply({ embeds: [embedGenerator.error("There is nothing in the queue / currently playing.")] });
-        const tracks = queue.tracks ? queue.tracks.data : [];
-        const historyTracks = history.tracks?.data?.length > 0 ? history.tracks.data : []; // Reverse history if it's not empty
+        if (!queue || !queue.currentTrack) return await message.reply({ embeds: [embedGenerator.error("There is nothing in the queue / currently playing.")] });
+        const tracks = queue.tracks ? queue.tracks.store : [];
+        const historyTracks = history?.tracks?.store?.length > 0 ? history.tracks.store : []; // Reverse history if it's not empty
         const currentTrack = queue.currentTrack;
 
         const fieldPerPage = 10;
@@ -58,7 +59,7 @@ export default {
         
                 const boldedTitle = trackTitle.replace(new RegExp(`(${search})`, "gi"), "**$1**");
         
-                return `[\`${paddedIndex}\`] - ${boldedTitle} - ${tracks[arrayPosition].author}`;
+                return `[\`${paddedIndex}\`] - ${boldedTitle} - ${formatTrackAuthors(tracks[arrayPosition])}`;
             }).join("\n");
         
             return await message.reply({
@@ -76,7 +77,7 @@ export default {
         tracks.map((track, index) => {
             const paddedIndex = (index + 1).toString().padStart(maxTrackIndexLength, " ");
             trackFields.push({
-                name: `[${paddedIndex}] - ${track.title} - ${track.author}`,
+                name: `[${paddedIndex}] - ${track.title} - ${formatTrackAuthors(track)}`,
                 value: `requested by : ${track.requestedBy?.displayName ?? "N/A"}`,
             });
         });
@@ -84,7 +85,7 @@ export default {
         historyTracks.map((track, index) => {
             const paddedIndex = (-1 * (index + 1)).toString().padStart(maxHistoryIndexLength + 1, " ");
             historyFields.push({
-                name: `[${paddedIndex}] - ${track.title} - ${track.author}`,
+                name: `[${paddedIndex}] - ${track.title} - ${formatTrackAuthors(track)}`,
                 value: `requested by : ${track.requestedBy?.displayName ?? "N/A"}`,
             });
         });
@@ -101,6 +102,8 @@ export default {
         }
 
         historyPages.reverse();
+        // The page after the history is always the upcoming tracks, even when nothing is queued after the current track
+        if (trackPages.length === 0) trackPages.push([]);
         
         const alltracks = [...historyPages, ...trackPages];
 
@@ -136,7 +139,8 @@ export default {
         const setEmbed = (count) => {
             const embed = {
                 title: "Queue for the current guild",
-                description: `Currently playing : **${currentTrack.title}** - ${currentTrack.author}`,
+                description: `Currently playing : **${currentTrack.title}** - ${formatTrackAuthors(currentTrack)}` +
+                    (tracks.length === 0 && count >= historyPages.length ? "\n\nNothing is queued after this track." : ""),
                 color: 0xffffff,
                 fields: alltracks[count],
                 footer: { text: `Estimated time left: ${formatDuration(queue.estimatedDuration)}` },

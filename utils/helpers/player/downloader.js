@@ -9,7 +9,9 @@ import crypto from "node:crypto";
 import https from "node:https";
 import { PassThrough } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { StreamType } from "discord-player";
+import { authorNames } from "./bridgeMatcher.js";
+// v7 StreamType.Opus (StreamType was removed in discord-player v8)
+const STREAM_TYPE_OPUS = "opus";
 
 const DOWNLOAD_ROOT = path.resolve("./downloads");
 const MAX_CONCURRENT = 2;
@@ -213,12 +215,13 @@ function downloadTrack(track, fallbackData) {
  */
 async function downloadViaStream(track) {
     const title = sanitize(track.title);
-    const artist = sanitize(track.author || "Unknown Artist");
+    const trackArtist = authorNames(track).join(", ");
+    const artist = sanitize(trackArtist || "Unknown Artist");
     let album = track.metadata?.album;
     let year = null;
 
     if (!album) {
-        const meta = await fetchMetadataCached(track.title, track.author);
+        const meta = await fetchMetadataCached(track.title, trackArtist);
         album = meta?.album;
         year = meta?.year || null;
     }
@@ -360,12 +363,13 @@ async function downloadViaStream(track) {
  */
 async function downloadViaRaw(queueCtx, track, format, stream) {
     const title = sanitize(track.title);
-    const artist = sanitize(track.author || "Unknown Artist");
+    const trackArtist = authorNames(track).join(", ");
+    const artist = sanitize(trackArtist || "Unknown Artist");
     let album = track.metadata?.album;
     let year = null;
 
     if (!album) {
-        const meta = await fetchMetadataCached(track.title, track.author);
+        const meta = await fetchMetadataCached(track.title, trackArtist);
         album = meta?.album;
         year = meta?.year || null;
     }
@@ -418,7 +422,7 @@ async function downloadViaRaw(queueCtx, track, format, stream) {
     }
 
     const inputArgs =
-        format === StreamType.Opus
+        format === STREAM_TYPE_OPUS
             ? ["-f", "opus", "-i", "pipe:0"]
             : ["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "pipe:0"];
 

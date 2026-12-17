@@ -23,12 +23,14 @@ export default {
         if (!queue || !queue.currentTrack) return await message.reply({ embeds: [embedGenerator.error("There is nothing in the queue right now.")] });
 
         try {
-            queue.node.skip();
-            
+            // skip() resolves once the next track has started, so currentTrack is already the new one afterwards
+            const skippedTrack = queue.currentTrack;
+            await queue.node.skip();
+
             await message.reply({ embeds: [embedGenerator.info({
                 title: "Skipped",
-                thumbnail: { url: queue.currentTrack.thumbnail },
-                description: queue.currentTrack.url ? `[${queue.currentTrack.title}](${queue.currentTrack.url})` : queue.currentTrack.title,
+                thumbnail: { url: skippedTrack.thumbnail },
+                description: skippedTrack.url ? `[${skippedTrack.title}](${skippedTrack.url})` : skippedTrack.title,
             }).withAuthor(message.author)] });
 
             queue = useQueue();

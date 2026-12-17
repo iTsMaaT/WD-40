@@ -1,5 +1,6 @@
+import { getEventLoopLag } from "#root/utils/helpers/player/playerHelpers.js";
 import embedGenerator from "#utils/helpers/embedGenerator.js";
-import { getLoopMode, getPauseMode } from "#root/utils/helpers/player/playerHelpers.js";
+import { getLoopMode, getPauseMode, getTrackSourceId, formatTrackAuthors } from "#root/utils/helpers/player/playerHelpers.js";
 import { useQueue, useTimeline, useMainPlayer } from "discord-player";
 import isURL from "#utils/functions/isURL.js";
 
@@ -32,13 +33,13 @@ export default {
                 `Requested by: ${track.requestedBy?.displayName || "N/A"}`,
             thumbnail: { url: track.thumbnail },
             fields: [
-                { name: "Author", value: track.author },
-                { name: "Progress", value: track.raw?.live ? "Live ┃ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔘 ┃ Infinity (99%)" : `${queue.node.createProgressBar()} (${timeline.timestamp?.progress}%)` }, 
+                { name: "Author", value: formatTrackAuthors(track) },
+                { name: "Progress", value: (track.live || track.raw?.live) ? "Live ┃ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔘 ┃ Infinity (99%)" : `${queue.node.createProgressBar()} (${timeline.timestamp?.progress}%)` }, 
                 { name: "Loop mode", value: getLoopMode(queue), inline: true },
                 { name: "Play mode", value: getPauseMode(queue), inline: true },
-                { name: "Extractor", value: `\`${track.extractor?.identifier || "N/A"}\`` },
+                { name: "Extractor", value: `\`${getTrackSourceId(track)}\`` },
             ],
-            footer: { text: `Event Loop Lag: ${queue.player.eventLoopLag.toFixed(0)}ms` },
+            footer: { text: `Event Loop Lag: ${getEventLoopLag().toFixed(0)}ms` },
         }).withAuthor(track.requestedBy || message.author);
 
         await message.reply({ embeds: [embed] });

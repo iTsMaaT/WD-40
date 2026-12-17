@@ -36,15 +36,15 @@ export default {
         const fromQuery = matchedQueries[0];
         const toQuery = matchedQueries[1];
 
-        const fromPosition = isNaN(fromQuery) ? queue.tracks.map(track => track.title).indexOf(findBestMatch(algorithms.FUZZY_MATCH, fromQuery, queue.tracks.data.map(track => track.title)).match) : parseInt(fromQuery) - 1;
-        const toPosition = isNaN(toQuery) ? queue.tracks.map(track => track.title).indexOf(findBestMatch(algorithms.FUZZY_MATCH, toQuery, queue.tracks.data.map(track => track.title)).match) : parseInt(toQuery) - 1;      
+        const fromPosition = isNaN(fromQuery) ? queue.tracks.map(track => track.title).indexOf(findBestMatch(algorithms.FUZZY_MATCH, fromQuery, queue.tracks.store.map(track => track.title)).match) : parseInt(fromQuery) - 1;
+        const toPosition = isNaN(toQuery) ? queue.tracks.map(track => track.title).indexOf(findBestMatch(algorithms.FUZZY_MATCH, toQuery, queue.tracks.store.map(track => track.title)).match) : parseInt(toQuery) - 1;      
 
-        if (fromPosition > queue.tracks.data.length || toPosition > queue.tracks.data.length) 
-            return await message.reply({ embeds: [embedGenerator.error("Please enter a number between 1 and " + queue.tracks.data.length)] });
+        if (fromPosition > queue.tracks.store.length || toPosition > queue.tracks.store.length) 
+            return await message.reply({ embeds: [embedGenerator.error("Please enter a number between 1 and " + queue.tracks.store.length)] });
 
         const moveConfirmationEmbed = embedGenerator.info({
             title: "Move song?",
-            description: `from [${queue.tracks.data[fromPosition].title}](${queue.tracks.data[fromPosition].url}) to [${queue.tracks.data[toPosition].title}](${queue.tracks.data[toPosition].url})`,
+            description: `from [${queue.tracks.store[fromPosition].title}](${queue.tracks.store[fromPosition].url}) to [${queue.tracks.store[toPosition].title}](${queue.tracks.store[toPosition].url})`,
         });
 
         const row = new ActionRowBuilder().addComponents(
@@ -77,7 +77,7 @@ export default {
 
             if (interaction.customId === "moveSong") {
                 await moveConfirmationMessage.edit({ embeds: [embedGenerator.info({ title: "Moving song..." })] });
-                queue.node.move(queue.tracks.data[fromPosition], toPosition);
+                queue.node.move(queue.tracks.store[fromPosition], toPosition);
                 moveConfirmationEmbed.data.title = "Moved song";
                 await moveConfirmationMessage.edit({ embeds: [moveConfirmationEmbed] });
             } else if (interaction.customId === "cancel") {

@@ -45,10 +45,25 @@ export default {
                 {
                     name: "Latencies",
                     value:
-                    `**Event loop:** ${formatDuration(stats.latency.eventLoop)}\n` +
-                    `**Voice connection:** ${formatDuration(stats.latency.voiceConnection)}\n`,
+                    `**Event loop:** ${stats.latency.eventLoop == null ? "N/A" : formatDuration(stats.latency.eventLoop)}\n`,
                 },
             ],
+        });
+
+        const remedia = stats.remedia;
+        const na = (value, suffix = "") => value == null ? "N/A" : `${value}${suffix}`;
+        embed.addFields({
+            name: "Remedia",
+            value: remedia
+                ? `**Node:** ${remedia.id} (${remedia.type}, ${remedia.status})\n` +
+                  `**Health:** transport ${na(remedia.transportHealth)}, processing ${na(remedia.processingHealth)}\n` +
+                  `**Players:** ${na(remedia.playersActive)}/${na(remedia.playersMaximum)} (${na(remedia.playbackActive)} playing)\n` +
+                  `**Voice connections:** ${na(remedia.connectionsActive)}/${na(remedia.connectionsMaximum)}\n` +
+                  `**Guilds on node:** ${remedia.guilds}\n` +
+                  `**CPU:** ${na(remedia.cpuPercent == null ? null : remedia.cpuPercent.toFixed(1), "%")} • **Threads:** ${na(remedia.threads)} • **Handles:** ${na(remedia.openHandles)}\n` +
+                  `**Memory (process):** ${remedia.memoryBytes == null ? "N/A" : `${(remedia.memoryBytes / 1024 / 1024).toFixed(1)} MB`}` +
+                  (remedia.lastError ? `\n**Last error:** ${remedia.lastError.slice(0, 200)}` : "")
+                : "No Remedia node available",
         });
 
         await message.reply({ embeds: [embed] });
