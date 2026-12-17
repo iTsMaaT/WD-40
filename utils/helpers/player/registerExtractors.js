@@ -12,7 +12,7 @@ import { directMediaPlugin } from "#utils/helpers/player/directMediaPlugin.js";
 import { startInterceptor } from "#utils/helpers/player/interceptor.js";
 import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
 import { traceStream } from "#utils/helpers/player/streamTrace.js";
-import { prefetchStream } from "#utils/helpers/player/prefetchStream.js";
+import { bufferStream } from "#utils/helpers/player/bufferStream.js";
 import { withCheckedSabr } from "#utils/helpers/player/youtubeSabrStream.js";
 import { Readable } from "node:stream";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
@@ -91,7 +91,8 @@ async function initPlayer(client) {
  *   when and how a source stream ends.
  * - With matchBridges, bridge() checks what it found instead of streaming the first search result
  *   (see bridgeMatcher.js), and passes the track on to the next extractor when nothing matches well enough.
- * - With prefetchBytes, the streams it returns are read ahead of the player (see prefetchStream.js).
+ * - The streams it returns only count once they give data, so one that fails right away is bridged instead of
+ *   failing the track. With prefetchBytes, they are also read ahead of the player (see bufferStream.js).
  *
  * @template {typeof import("discord-player").BaseExtractor} T
  * @param {T} Extractor
@@ -124,8 +125,9 @@ function legacyExtractor(Extractor, priority, { matchBridges = false, prefetchBy
                 // Read on every call so ">config reload" can turn it on without a restart. Traced before
                 // prefetching, so the trace shows when the source itself ended, not when the player got there
                 if (config.get("discordPlayer")?.logPlayerEvents) result = traceStream(result, `${name} "${track.title}" (${track.duration})`);
-                if (prefetchBytes > 0) result = prefetchStream(result, prefetchBytes);
-                return result;
+                const buffered = await bufferStream(result, prefetchBytes);
+                if (!buffered) this.debug("stream() gave no data, falling back to bridging");
+                return buffered ?? undefined;
             } catch (error) {
                 this.debug(`stream() failed, falling back to bridging: ${error?.message ?? error}`);
                 return undefined;
@@ -229,7 +231,7 @@ async function registerExtractors(player) {
         const streamOrder = extractors.Youtubei.config?.streamOrder ?? [];
         await registerLegacy(player, withCheckedSabr(YoutubeExtractor, streamOrder), getYoutubeExtractorOptions(extractors.Youtubei.config), priority, {
             matchBridges: shouldMatchBridges(extractors.Youtubei),
-            // Downloaded ahead of playback, see prefetchStream.js
+            // Downloaded ahead of playback, see bufferStream.js
             prefetchBytes: (extractors.Youtubei.prefetchMB ?? 64) * 1024 * 1024,
         });
     }
