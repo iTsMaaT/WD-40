@@ -1,14 +1,6 @@
-import randomMinMax from "#utils/functions/randomMinMax.js";
-import getExactDate from "#functions/getExactDate.js";
-import { prettyString } from "#functions/formattingFunctions.js";
-import * as discordFunctions from "#functions/discordFunctions.js";
-const { StringReact } = discordFunctions;
-import getPterodactylInfo from "#utils/functions/getPterodactylInfo.js";
-import getUniqueValues from "#utils/functions/getUniqueValues.js";
-import EmbedGenerator from "#utils/helpers/embedGenerator.js";
-import { repositories } from "#utils/db/tableManager.js";
-import * as guildSettings from "#utils/guildManager/withDatabase/guildSettings.js";
-import GuildManager from "#guildManager";
+import os from "node:os";
+import { createHash } from "node:crypto";
+import { GlobalFonts, createCanvas } from "@napi-rs/canvas";
 
 export default {
     name: "test",
@@ -17,6 +9,9 @@ export default {
     private: true,
 
     /**
+     * Checks how @napi-rs/canvas renders text on this machine. YouTube's BotGuard (used for SABR stream PO tokens)
+     * fingerprints canvas text, and a server without fonts draws none.
+     *
      * @param {import("#utils/log.js")} logger The logger instance for logging errors and warnings
      * @param {import("discord.js").Client} client The Discord client instance
      * @param {import("discord.js").Message} message The message object that triggered the command
@@ -25,9 +20,23 @@ export default {
      * @returns {Promise<void>}
      */
     async execute(logger, client, message, args, flags) {
-        for (const guild of client.guilds.cache.values()) {
-            const prefix = GuildManager.GetPrefix(guild.id);
-            logger.info(`Guild ${guild.name} (${guild.id}) has prefix ${prefix}`);
-        }
+        const families = GlobalFonts.families;
+        const canvas = createCanvas(240, 60);
+        const ctx = canvas.getContext("2d");
+        ctx.font = "18px Arial";
+        ctx.fillText("Cwm fjordbank glyphs vext quiz 😃", 4, 30);
+        const hasText = ctx.getImageData(0, 0, 240, 60).data.some((value, i) => i % 4 === 3 && value > 0);
+        const hash = createHash("sha1").update(canvas.toBuffer("image/png")).digest("hex").slice(0, 12);
+
+        const lines = [
+            `node ${process.version} ${os.platform()} ${os.release()}`,
+            `font families: ${families.length} ${families.slice(0, 8).map((font) => font.family).join(", ")}`,
+            `text drawn: ${hasText} | canvas hash: ${hash}`,
+        ];
+        logger.info(`[Test] ${lines.join(" / ")}`);
+        await message.reply({
+            content: "```\n" + lines.join("\n") + "\n```",
+            files: [{ attachment: canvas.toBuffer("image/png"), name: "canvas.png" }],
+        });
     },
 };
