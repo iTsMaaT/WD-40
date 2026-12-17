@@ -97,6 +97,21 @@ class Config {
      */
     reload() {
         this.loadBaseConfig();
+        this.applyRuntimeOverrides();
+        return this;
+    }
+
+    /**
+     * Applies the values that come from the environment instead of the file: the owner is always
+     * superuser-whitelisted, and superuser mode is on for the dev bot. Run at startup and after a reload,
+     * since a reload rebuilds the configuration from the file.
+     * @returns {Config}
+     */
+    applyRuntimeOverrides() {
+        const whitelist = this.config["SUPERUSER_WHITELIST"] ?? [];
+        if (process.env.OWNER_ID && !whitelist.includes(process.env.OWNER_ID))
+            this.config["SUPERUSER_WHITELIST"] = [...whitelist, process.env.OWNER_ID];
+        if (process.env.SERVER == "dev") this.config["defaultSuperuserState"] = true;
         return this;
     }
 
