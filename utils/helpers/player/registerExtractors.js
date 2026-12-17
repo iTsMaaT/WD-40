@@ -11,12 +11,26 @@ import { SubsonicExtractor } from "discord-player-subsonic";
 import { directMediaPlugin } from "#utils/helpers/player/directMediaPlugin.js";
 import { startInterceptor } from "#utils/helpers/player/interceptor.js";
 import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
+import { traceStream } from "#utils/helpers/player/streamTrace.js";
+import { Readable } from "node:stream";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
 import config from "#utils/config/configUtils.js";
 import logger from "#utils/log.js";
 
 import { Log } from "youtubei.js";
+import { Logger as GoogleVideoLogger, LogLevel as GoogleVideoLogLevel } from "googlevideo/utils";
 Log.setLevel(Log.Level.NONE);
+
+// googlevideo (YouTube SABR streams) prints to the console and hides warnings by default, so a stream
+// aborting only showed its last error, not the stalls and failed requests before it. Sent to the debug log
+// with discordPlayer.logPlayerEvents on (read on every message so ">config reload" can toggle it).
+const googleVideoLogger = GoogleVideoLogger.getInstance();
+googleVideoLogger.log = (level, tag, ...messages) => {
+    // Errors and warnings only, its debug level logs every request
+    if (level > GoogleVideoLogLevel.WARN || !config.get("discordPlayer")?.logPlayerEvents) return;
+    const text = messages.map((message) => message instanceof Error ? message.message : String(message)).join(" ");
+    logger.debug(`[googlevideo] ${GoogleVideoLogLevel[level]} [${tag}] ${text.slice(0, 500)}`);
+};
 
 const discordPlayerConfig = config.get("discordPlayer");
 const extractors = discordPlayerConfig?.extractors || {};
@@ -71,6 +85,8 @@ async function initPlayer(client) {
  * - v8 stops at the first extractor that throws while matching or bridging, and only falls back to
  *   bridging when stream() returns nothing (a throw fails the track). v7 caught those errors and moved on,
  *   so they are turned into "no result" here to keep the v7 fallback behaviour.
+ * - With discordPlayer.logPlayerEvents on, the streams it returns are traced (see streamTrace.js), to see
+ *   when and how a source stream ends.
  * - With matchBridges, bridge() checks what it found instead of streaming the first search result
  *   (see bridgeMatcher.js), and passes the track on to the next extractor when nothing matches well enough.
  *
@@ -81,6 +97,8 @@ async function initPlayer(client) {
  * @returns {T}
  */
 function legacyExtractor(Extractor, priority, matchBridges = false) {
+    const name = Extractor.name.replace(/^_+|Extractor$/g, "");
+
     return class extends Extractor {
         constructor(...args) {
             super(...args);
@@ -98,7 +116,11 @@ function legacyExtractor(Extractor, priority, matchBridges = false) {
 
         async stream(track) {
             try {
-                return (await super.stream(track)) ?? undefined;
+                const result = (await super.stream(track)) ?? undefined;
+                // Read on every call so ">config reload" can turn it on without a restart
+                if (result instanceof Readable && config.get("discordPlayer")?.logPlayerEvents)
+                    return traceStream(result, `${name} "${track.title}" (${track.duration})`);
+                return result;
             } catch (error) {
                 this.debug(`stream() failed, falling back to bridging: ${error?.message ?? error}`);
                 return undefined;
@@ -121,7 +143,6 @@ function legacyExtractor(Extractor, priority, matchBridges = false) {
          * @param {import("discord-player").Track} track
          */
         async matchedBridge(track) {
-            const name = Extractor.name.replace(/^_+|Extractor$/g, "");
             const query = buildBridgeQuery(track);
             const result = await this.handle(query, { type: QueryType.AUTO_SEARCH, requestedBy: track.requestedBy });
             const candidates = (result?.tracks ?? []).slice(0, bridgeMatching.candidates ?? 5);
