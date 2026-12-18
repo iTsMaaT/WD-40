@@ -13,6 +13,7 @@ import { startInterceptor } from "#utils/helpers/player/interceptor.js";
 import { buildBridgeQuery, pickBestMatch } from "#utils/helpers/player/bridgeMatcher.js";
 import { traceStream } from "#utils/helpers/player/streamTrace.js";
 import { awaitFirstData } from "#utils/helpers/player/awaitFirstData.js";
+import { normalizeYoutubeUrl, isYoutubePlaylistUrl } from "#utils/helpers/player/youtubeUrl.js";
 import { Readable } from "node:stream";
 import youtubeCookieHandler from "#utils/helpers/youtubeCookieHandler/youtubeCookieHandler.js";
 import config from "#utils/config/configUtils.js";
@@ -92,14 +93,16 @@ async function initPlayer(client) {
  *   (see bridgeMatcher.js), and passes the track on to the next extractor when nothing matches well enough.
  * - The streams it returns only count once they give data, so one that fails right away is bridged instead of
  *   failing the track (see awaitFirstData.js).
+ * - With youtubeUrls, YouTube Music, mobile, Shorts and playlist links are rewritten to links the extractor
+ *   understands (see youtubeUrl.js).
  *
  * @template {typeof import("discord-player").BaseExtractor} T
  * @param {T} Extractor
  * @param {number | undefined} priority
- * @param {{ matchBridges?: boolean }} [options]
+ * @param {{ matchBridges?: boolean, youtubeUrls?: boolean }} [options]
  * @returns {T}
  */
-function legacyExtractor(Extractor, priority, { matchBridges = false } = {}) {
+function legacyExtractor(Extractor, priority, { matchBridges = false, youtubeUrls = false } = {}) {
     const name = Extractor.name.replace(/^_+|Extractor$/g, "");
 
     return class extends Extractor {
@@ -108,13 +111,22 @@ function legacyExtractor(Extractor, priority, { matchBridges = false } = {}) {
             if (typeof priority === "number") this.priority = priority;
         }
 
-        async validate(...args) {
+        async validate(query, ...args) {
             try {
-                return await super.validate(...args);
+                if (youtubeUrls) {
+                    query = normalizeYoutubeUrl(query);
+                    // handle() supports these, only its own link check refuses them
+                    if (isYoutubePlaylistUrl(query)) return true;
+                }
+                return await super.validate(query, ...args);
             } catch (error) {
                 this.debug(`validate() failed, skipping: ${error?.message ?? error}`);
                 return false;
             }
+        }
+
+        async handle(query, ...args) {
+            return super.handle(youtubeUrls ? normalizeYoutubeUrl(query) : query, ...args);
         }
 
         async stream(track) {
@@ -185,7 +197,7 @@ function shouldMatchBridges(entry) {
  * @param {typeof import("discord-player").BaseExtractor} Extractor
  * @param {object} options
  * @param {number | undefined} priority
- * @param {{ matchBridges?: boolean }} [wrapperOptions] See legacyExtractor()
+ * @param {{ matchBridges?: boolean, youtubeUrls?: boolean }} [wrapperOptions] See legacyExtractor()
  */
 async function registerLegacy(player, Extractor, options, priority, wrapperOptions = {}) {
     try {
@@ -225,7 +237,7 @@ async function registerExtractors(player) {
         logger.info("Loading YoutubeiExtractor extractor...");
         // One below the configured priority, as before (see the Soundcloud priority comment in config.jsonc)
         const priority = extractors.Youtubei.priority ? extractors.Youtubei.priority - 1 : undefined;
-        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, { matchBridges: shouldMatchBridges(extractors.Youtubei) });
+        await registerLegacy(player, YoutubeExtractor, getYoutubeExtractorOptions(extractors.Youtubei.config), priority, { matchBridges: shouldMatchBridges(extractors.Youtubei), youtubeUrls: true });
     }
 
     if (extractors.Deezer.enabled) {

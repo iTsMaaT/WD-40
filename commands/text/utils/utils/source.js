@@ -23,11 +23,12 @@ export default {
 
             if (!command) return message.reply({ embeds: [embedGenerator.error("Command not found.")] });
             
-            const filePath = command.filePath;
+            const relativePath = command.filePath.replace(/\\/g, "/").split("/commands/")[1];
+            const urlPath = relativePath.split("/").map(encodeURIComponent).join("/");
 
             await message.reply({ embeds: [embedGenerator.info({
                 title: "GitHub link",
-                description: repository.url.replace(/git\+|\.git/g, "") + "/blob/production/commands" + filePath.split("commands")[1],
+                description: repository.url.replace(/git\+|\.git/g, "") + "/blob/production/commands/" + urlPath,
             }).withAuthor(message.author)] });
         } else {
             await message.reply({ embeds: [embedGenerator.info({
