@@ -154,7 +154,6 @@
                 "canStream": true,
                 "canBridge": true,
                 "priority": 11,
-                "prefetchMB": 64,                              // Streams are downloaded ahead of playback, up to this many MB per track (0 = off)
                 "config": {
                     "attemptYoutubeSearchEvenIfDisabled": {
                         "usingScraping": false                 // Attempt to search using scraping
